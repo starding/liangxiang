@@ -1,0 +1,41 @@
+import AppKit
+import SwiftUI
+import ServiceManagement
+
+final class HomeState: ObservableObject {
+    @Published var trusted = AXIsProcessTrusted()
+    @Published var enabled = true
+    @Published var login = SMAppService.mainApp.status == .enabled
+    var openAccess = {}, setEnabled: (Bool) -> Void = { _ in }, toggleLogin = {}, play = {}, edit = {}, quit = {}
+}
+
+/// 点应用图标时看到的窗口
+struct Home: View {
+    @ObservedObject var s: HomeState
+    var body: some View {
+        VStack(spacing: 18) {
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 84, height: 84)
+            if s.trusted {
+                Text(s.enabled ? "把指针停在 Dock 图标上" : "已暂停").font(.system(size: 17, weight: .semibold))
+                VStack(spacing: 12) {
+                    row("启用", Binding(get: { s.enabled }, set: { s.setEnabled($0) }))
+                    row("登录时打开", Binding(get: { s.login }, set: { _ in s.toggleLogin() }))
+                }
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.quaternary.opacity(0.5)))
+                HStack { Button("播放一次", action: s.play); Button("编辑介绍词…", action: s.edit); Button("退出", action: s.quit) }
+            } else {
+                VStack(spacing: 6) {
+                    Text("还需要辅助功能权限").font(.system(size: 17, weight: .semibold))
+                    Text("在列表里打开「亮相」，用来识别指针停在哪个图标上。").font(.system(size: 13)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
+                Button("打开系统设置", action: s.openAccess).buttonStyle(.borderedProminent).controlSize(.large)
+                HStack { Button("播放一次", action: s.play); Button("退出", action: s.quit) }
+            }
+        }
+        .padding(26).frame(width: 320)
+    }
+    func row(_ t: String, _ b: Binding<Bool>) -> some View {
+        HStack { Text(t); Spacer(); Toggle("", isOn: b).labelsHidden().toggleStyle(.switch).controlSize(.small) }
+    }
+}

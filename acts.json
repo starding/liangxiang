@@ -1,0 +1,21 @@
+{
+  "com.apple.finder": "plain doc.fill folder.fill photo.fill",
+  "com.apple.AppStore": "plain gamecontroller.fill arrow.down paintbrush.fill",
+  "com.google.GeminiMacOS": "plain text.bubble.fill photo.fill mic.fill",
+  "com.google.Chrome.app.lodlkdfmihgonocnmddehnfgiljnadcf": "plain bubble.left.fill heart.fill arrow.2.squarepath",
+  "com.anthropic.claudefordesktop": "windmill lightbulb.fill pencil chevron.left.forwardslash.chevron.right",
+  "com.google.antigravity": "float curlybraces chevron.left.forwardslash.chevron.right",
+  "com.openai.codex": "plain text.bubble.fill chevron.left.forwardslash.chevron.right",
+  "com.mitchellh.ghostty": "plain cd ls git",
+  "com.google.Chrome.app.nbppjdoeogmkkcefodnnjcckbdfdfoja": "spout",
+  "com.tinyspeck.slackmacgap": "burst number at bubble.left.and.bubble.right.fill",
+  "com.apple.ActivityMonitor": "beat cpu.fill memorychip.fill",
+  "com.electron.lark": "plain message.fill calendar doc.text.fill",
+  "com.larksuite.larkApp": "plain message.fill calendar doc.text.fill",
+  "com.google.Chrome.app.fmgjjmmmlfnkbppncabfkddbjimcfncm": "plain envelope.fill paperclip star.fill",
+  "com.google.Chrome": "windmill magnifyingglass globe star.fill",
+  "com.ui.uid.standard-desktop": "plain wifi lock.fill key.fill",
+  "com.apple.systempreferences": "windmill wifi speaker.wave.2.fill display",
+  "com.apple.Preview": "plain photo.fill doc.richtext.fill pencil.tip",
+  "trash": "swallow doc.fill photo.fill envelope.fill"
+}

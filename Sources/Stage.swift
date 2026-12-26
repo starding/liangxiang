@@ -1,0 +1,265 @@
+import AppKit
+import SwiftUI
+
+struct Card: View {
+    let intro: Intro
+    @Environment(\.colorScheme) var scheme
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(intro.name).font(.system(size: 15, weight: .semibold))
+            if !intro.line.isEmpty { Text(intro.line).font(.system(size: 13)).lineSpacing(2).fixedSize(horizontal: false, vertical: true) }
+            if let s = intro.status {
+                HStack(spacing: 5) {
+                    Circle().fill(color).frame(width: 6, height: 6)
+                    Text(s).font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
+                }.padding(.top, 2)
+            }
+        }
+        .frame(width: wraps ? 230 : nil, alignment: .leading)
+        .fixedSize()
+        .padding(.horizontal, 16).padding(.vertical, 13)
+        .frame(minWidth: 150, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(scheme == .dark ? Color(white: 0.15) : .white))
+    }
+    /// 先定宽度再量高度，否则两行文字会按一行计算
+    var wraps: Bool { (intro.line as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width > 228 }
+    var color: Color { switch intro.tone { case .running: .green; case .alert: .orange; case .idle: .gray } }
+}
+
+final class StagePanel: NSPanel {
+    init() {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isOpaque = false; backgroundColor = .clear; hasShadow = false
+        ignoresMouseEvents = true; isReleasedWhenClosed = false
+        level = .screenSaver
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        let v = NSView(); v.wantsLayer = true; contentView = v
+    }
+    override func constrainFrameRect(_ r: NSRect, to s: NSScreen?) -> NSRect { r }
+    override var canBecomeKey: Bool { false }
+}
+
+/// 一个图标的一次出场：跳出、转一圈、介绍、回位。
+final class Act {
+    static let size: CGFloat = 116, depth: CGFloat = 11
+    let item: DockItem
+    private let layer = CALayer(), actor = CALayer(), flex = CATransformLayer(), body = CATransformLayer()
+    private let tile = CALayer()
+    private let shade = CAGradientLayer()
+    private let card: NSHostingView<Card>
+    private let home: CGPoint, peak: CGPoint, homeScale: CGFloat
+    private let motion: Motion
+    private let props: Props
+    private var partLayers: [(CATransformLayer, CGPoint)] = []
+    private let art: Sculpture, scale: CGFloat, floor: CGFloat, span: ClosedRange<CGFloat>, names: [String]
+    private let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+
+    init(item: DockItem, art: Sculpture, intro: Intro, in view: NSView, frame: CGRect, scale: CGFloat) {
+        self.item = item; self.art = art
+        self.scale = scale
+        let o = frame.origin
+        let f = item.frame.offsetBy(dx: -o.x, dy: -o.y), W = frame.width, H = frame.height
+        let icon = Act.iconRect(f, W: W)
+        home = CGPoint(x: icon.midX, y: icon.midY)
+        homeScale = icon.width / Act.size
+
+        card = NSHostingView(rootView: Card(intro: intro))
+        let cs = card.fittingSize
+        var c: CGPoint
+        switch Act.edge(f, W: W) {
+        case .left: c = CGPoint(x: f.maxX + 8, y: f.midY - cs.height/2)
+        case .right: c = CGPoint(x: f.minX - 8 - cs.width, y: f.midY - cs.height/2)
+        case .bottom: c = CGPoint(x: f.midX - cs.width/2, y: f.maxY + 4)
+        }
+        c.x = min(max(c.x, 10), W - cs.width - 10)
+        c.y = min(max(c.y, 10), H - cs.height - Act.size - 20)
+        card.frame = CGRect(origin: c, size: cs)
+        let px = Act.edge(f, W: W) == .bottom ? min(max(home.x, c.x + 40), c.x + cs.width - 40) : c.x + cs.width/2
+        peak = CGPoint(x: px, y: c.y + cs.height + Act.size * (0.5 - art.foot) - 2)
+        floor = c.y + cs.height; span = c.x...(c.x + cs.width)
+        let act = Intros.act(item)
+        names = act.props
+        var kind = act.kind ?? (art.parts.count > 2 ? .steps : .plain)
+        if art.parts.isEmpty, [.burst, .grow, .steps].contains(kind) { kind = .plain }   // 拆不开就蹦跳
+        motion = Motion(home: CGPoint(x: home.x - peak.x, y: home.y - peak.y), homeSize: homeScale, kind: kind, mood: intro.mood,
+                        side: item.title.unicodeScalars.reduce(0) { $0 + Int($1.value) } % 2 == 0 ? 1 : -1)
+        props = Props(dark: NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua, scale: scale)
+
+        view.layer!.addSublayer(layer)
+        layer.frame = view.bounds
+        if let e = art.emptyTile, (item.badge ?? "").isEmpty {
+            tile.contents = e; tile.frame = icon; tile.contentsGravity = .resize; tile.minificationFilter = .trilinear
+            layer.addSublayer(tile)
+        }
+        view.addSubview(card)
+        card.wantsLayer = true
+        card.layer!.masksToBounds = false
+        card.layer!.shadowColor = .black; card.layer!.shadowOpacity = 0.28; card.layer!.shadowRadius = 14; card.layer!.shadowOffset = CGSize(width: 0, height: -5)
+
+        // 出场的图形要在卡片前面
+        actor.zPosition = 500; layer.zPosition = 10
+        shade.type = .radial
+        shade.colors = [NSColor.black.withAlphaComponent(0.34).cgColor, NSColor.clear.cgColor]
+        shade.startPoint = CGPoint(x: 0.5, y: 0.5); shade.endPoint = CGPoint(x: 1, y: 1)
+        shade.bounds = CGRect(x: 0, y: 0, width: 74, height: 11)
+        shade.position = CGPoint(x: peak.x, y: c.y + cs.height - 6)
+        layer.addSublayer(shade)
+
+        actor.bounds = CGRect(x: 0, y: 0, width: Act.size, height: Act.size)
+        actor.position = peak
+        var p = CATransform3DIdentity; p.m34 = -1 / 520
+        actor.sublayerTransform = p
+        flex.anchorPoint = CGPoint(x: 0.5, y: art.foot)   // 以脚底为支点压扁、倾斜
+        for t in [flex, body] { t.frame = actor.bounds }
+        actor.addSublayer(flex); flex.addSublayer(body)
+        if [.burst, .grow, .steps].contains(motion.kind) {
+            for q in art.parts {
+                let g = CATransformLayer()
+                let a = CGPoint(x: q.box.midX, y: motion.kind == .burst ? q.box.midY : q.box.minY)   // 长高时以底部为支点
+                g.anchorPoint = a; g.frame = actor.bounds
+                extrude(g, q.front, q.side, 8); body.addSublayer(g)
+                partLayers.append((g, CGPoint(x: (a.x - 0.5) * Act.size, y: (a.y - 0.5) * Act.size)))
+            }
+        } else { extrude(body, art.front, art.side, 14) }
+        props.layer.frame = view.bounds; props.layer.zPosition = 400
+        layer.addSublayer(props.layer)
+        layer.addSublayer(actor)
+    }
+
+    private func extrude(_ t: CATransformLayer, _ front: CGImage, _ side: CGImage, _ steps: Int) {
+        for i in 0...steps {
+            let l = CALayer(); l.frame = actor.bounds
+            l.contents = (i == 0 || i == steps) ? front : side
+            l.contentsScale = scale; l.minificationFilter = .trilinear; l.allowsEdgeAntialiasing = true
+            l.zPosition = -Act.depth/2 + Act.depth * CGFloat(i) / CGFloat(steps)
+            t.addSublayer(l)
+        }
+    }
+
+    enum Edge { case left, right, bottom }
+    static func edge(_ f: CGRect, W: CGFloat) -> Edge {
+        guard f.midY > 90 else { return .bottom }
+        return f.midX < W/2 ? .left : .right
+    }
+    /// Dock 项的区域包含圆点与留白，图标是其中的正方形
+    static func iconRect(_ f: CGRect, W: CGFloat) -> CGRect {
+        let s = min(f.width, f.height)
+        switch edge(f, W: W) {
+        case .bottom: return CGRect(x: f.minX, y: f.maxY - s, width: s, height: s)
+        case .left: return CGRect(x: f.maxX - s, y: f.minY, width: s, height: s)
+        case .right: return CGRect(x: f.minX, y: f.minY, width: s, height: s)
+        }
+    }
+
+    /// 把姿态函数采样成一组关键帧
+    private func play(_ duration: Double, delay: Double = 0, loop: Bool = false, withCard: Bool = true, _ key: String, _ pose: (Double) -> Pose) {
+        let n = Int(duration * 90), ps = (0...n).map { pose(duration * Double($0) / Double(n)) }
+        func add(_ l: CALayer, _ path: String, _ v: [Any]) {
+            let a = CAKeyframeAnimation(keyPath: path); a.values = v; a.duration = duration; a.calculationMode = .linear
+            if delay > 0 { a.beginTime = CACurrentMediaTime() + delay }
+            if loop { a.repeatCount = .infinity } else { a.fillMode = .forwards; a.isRemovedOnCompletion = false }
+            l.add(a, forKey: key + path)
+        }
+        add(actor, "position", ps.map { NSValue(point: CGPoint(x: peak.x + $0.x, y: peak.y + $0.y)) })
+        add(actor, "transform.scale", ps.map { $0.size })
+        add(flex, "transform", ps.map { NSValue(caTransform3D: CATransform3DRotate(CATransform3DMakeScale($0.sx, $0.sy, 1), $0.lean, 0, 0, 1)) })
+        add(body, "transform", ps.map { NSValue(caTransform3D: CATransform3DRotate(CATransform3DMakeRotation($0.turn, 0, 1, 0), $0.wheel, 0, 0, 1)) })
+        if withCard {
+            add(card.layer!, "transform.translation.y", ps.map { $0.card })
+            add(shade, "opacity", ps.map { max(0, 1 - abs($0.y - $0.card) / 45) })
+        }
+    }
+    private func fade(_ l: CALayer, _ from: Float, _ to: Float, _ d: Double, delay: Double = 0) {
+        let a = CABasicAnimation(keyPath: "opacity"); a.fromValue = from; a.toValue = to; a.duration = d
+        a.beginTime = CACurrentMediaTime() + delay; a.fillMode = .both; a.isRemovedOnCompletion = false
+        l.add(a, forKey: "fade")
+    }
+
+    func enter() {
+        fade(card.layer!, 0, 1, 0.16, delay: calm ? 0 : 0.2)
+        guard !calm else { fade(actor, 0, 1, 0.2); return }
+        play(Motion.entry, "in", motion.enter)
+        // 越忙节奏越快
+        let mood = motion.mood, pace = 1 + min(mood.load, 1.5)
+        play(Motion.loop / pace, delay: Motion.entry, loop: true, "idle") { self.motion.idle($0 * pace) }
+        for (i, (l, o)) in partLayers.enumerated() {
+            let n = Int(Motion.entry * 90)
+            let a = CAKeyframeAnimation(keyPath: "transform"); a.duration = Motion.entry; a.calculationMode = .linear
+            a.values = (0...n).map { k in
+                let q = motion.part(i, partLayers.count, at: o, Motion.entry * Double(k) / Double(n))
+                return NSValue(caTransform3D: CATransform3DScale(CATransform3DRotate(CATransform3DMakeTranslation(q.x, q.y, q.z), q.spin, 0, 0, 1), q.sx, q.sy, 1))
+            }
+            l.add(a, forKey: "part")
+        }
+        let top = CGPoint(x: peak.x, y: peak.y + Act.size * 0.3)
+        if motion.kind == .clones { props.clones(art.front, size: Act.size, center: peak, foot: art.foot) }
+        if motion.kind == .spout { props.spout(from: top) }
+        props.chips(names, tint: art.accent, center: peak, swallow: motion.kind == .swallow)
+        if mood.alerts > 0 { props.beads(mood.alerts, from: peak, floor: floor, range: span) }
+        if mood.dusty { props.dust(from: home) }
+        if mood.load > 0.5 { props.steam(from: top, load: mood.load) }
+        if mood.asleep { props.snore(from: top, side: motion.side) }
+    }
+
+    func exit(done: @escaping () -> Void) {
+        fade(card.layer!, card.layer!.presentation()?.opacity ?? 1, 0, 0.13)
+        shade.isHidden = true
+        fade(props.layer, 1, 0, 0.12)
+        for (l, _) in partLayers { l.removeAllAnimations() }
+        var t = 0.15
+        if calm { fade(actor, 1, 0, t) } else {
+            t = Motion.leave
+            let now = actor.presentation() ?? actor
+            let from = CGPoint(x: now.position.x - peak.x, y: now.position.y - peak.y)
+            let size = now.value(forKeyPath: "transform.scale") as? CGFloat ?? 1
+            for l in [actor, flex, body] as [CALayer] { l.removeAllAnimations() }
+            play(t, withCard: false, "out") { self.motion.exit($0, from: from, size: size) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + t) { [self] in
+            layer.removeFromSuperlayer(); card.removeFromSuperview(); done()
+        }
+    }
+}
+
+final class Stage {
+    private let panel = StagePanel()
+    private var act: Act?
+    private var live = 0
+    /// 图形和底板颜色太接近、拆开会残缺的图标
+    static let keepWhole: Set<String> = ["Preview.app"]
+    var windowNumber: Int { panel.windowNumber }
+    private var cache: [String: Sculpture] = [:]
+
+    var current: DockItem? { act?.item }
+
+    func sculpture(for item: DockItem) -> Sculpture {
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let key = (item.url?.path ?? item.title) + (dark ? "#d" : "#l")
+        if let s = cache[key] { return s }
+        let img = item.subrole == "AXTrashDockItem" ? NSImage(named: NSImage.trashFullName)! : NSWorkspace.shared.icon(forFile: item.url?.path ?? "/")
+        let s = Sculptor.sculpt(img, keepWhole: Stage.keepWhole.contains(item.url?.lastPathComponent ?? ""))
+        cache[key] = s
+        return s
+    }
+    func clearCache() { cache = [:] }
+
+    func show(_ item: DockItem, mood: Mood? = nil) {
+        let art = sculpture(for: item), f = item.frame
+        guard let screen = NSScreen.screens.first(where: { $0.frame.insetBy(dx: -4, dy: -4).contains(CGPoint(x: f.midX, y: f.midY)) }) else { return }
+        hide()
+        if panel.frame != screen.frame { panel.setFrame(screen.frame, display: true) }
+        panel.orderFrontRegardless()
+        var intro = Intros.make(item)
+        if let mood { intro.mood = mood }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        let a = Act(item: item, art: art, intro: intro, in: panel.contentView!, frame: screen.frame, scale: screen.backingScaleFactor)
+        a.enter()
+        CATransaction.commit()
+        act = a; live += 1
+    }
+    func hide() {
+        guard let a = act else { return }
+        act = nil
+        a.exit { [self] in live -= 1; if live == 0 { panel.orderOut(nil) } }
+    }
+}

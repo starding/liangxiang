@@ -1,0 +1,23 @@
+{
+  "com.apple.finder": "文件都归我管，找东西先来问我。",
+  "com.apple.AppStore": "想装新应用，从我这里挑。",
+  "com.google.GeminiMacOS": "Google 的 AI 助手，问我什么都行。",
+  "com.google.Chrome.app.lodlkdfmihgonocnmddehnfgiljnadcf": "世界正在发生什么，来我这里看。",
+  "com.anthropic.claudefordesktop": "Anthropic 的 AI 助手，陪你思考、写作和写代码。",
+  "com.google.antigravity": "Google 的智能体开发环境，代码让 Agent 去写。",
+  "com.openai.codex": "OpenAI 的助手，聊天和写代码都在行。",
+  "com.mitchellh.ghostty": "一个很快的终端，敲命令吧。",
+  "com.google.Chrome.app.nbppjdoeogmkkcefodnnjcckbdfdfoja": "DeepSeek 的 AI 助手，难题交给我多想一会儿。",
+  "com.tinyspeck.slackmacgap": "同事都在我这里，频道和私信一个不少。",
+  "com.apple.ActivityMonitor": "谁在偷偷占用 CPU 和内存，我一看便知。",
+  "com.electron.lark": "消息、文档、日历和会议，都在一处。",
+  "com.larksuite.larkApp": "飞书的国际版，消息、文档和会议都在一处。",
+  "com.google.Chrome.app.fmgjjmmmlfnkbppncabfkddbjimcfncm": "你的 Google 邮箱，有信我收着。",
+  "com.google.Chrome": "去往整个互联网的那扇窗。",
+  "com.ui.uid.standard-desktop": "连上公司的 Wi-Fi 和 VPN，靠我。",
+  "com.apple.systempreferences": "这台 Mac 的每个开关都在我这里。",
+  "com.apple.Preview": "图片和 PDF，点开就看，还能随手标注。",
+  "local.liangxiang": "把指针停在 Dock 图标上，它们就会出来打招呼。",
+  "folder": "点我，里面的文件会展开。",
+  "trash": "先放我这里，清倒之前都能找回。"
+}
