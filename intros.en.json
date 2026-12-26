@@ -1,0 +1,23 @@
+{
+  "com.apple.finder": "I keep all your files. Lost something? Ask me.",
+  "com.apple.AppStore": "Looking for a new app? Pick one here.",
+  "com.google.GeminiMacOS": "Google's AI assistant. Ask me anything.",
+  "com.google.Chrome.app.lodlkdfmihgonocnmddehnfgiljnadcf": "See what the world is talking about.",
+  "com.anthropic.claudefordesktop": "Anthropic's AI assistant. Let's think, write and code.",
+  "com.google.antigravity": "Google's agentic IDE. Let the agents write the code.",
+  "com.openai.codex": "OpenAI's assistant, for chatting and for coding.",
+  "com.mitchellh.ghostty": "A very fast terminal. Type away.",
+  "com.google.Chrome.app.nbppjdoeogmkkcefodnnjcckbdfdfoja": "DeepSeek's AI assistant. Give me the hard ones.",
+  "com.tinyspeck.slackmacgap": "Your whole team is in here, channels and DMs.",
+  "com.apple.ActivityMonitor": "I know who's hogging your CPU and memory.",
+  "com.electron.lark": "Chat, docs, calendar and meetings in one place.",
+  "com.larksuite.larkApp": "Chat, docs, calendar and meetings in one place.",
+  "com.google.Chrome.app.fmgjjmmmlfnkbppncabfkddbjimcfncm": "Your Google inbox. I hold on to your mail.",
+  "com.google.Chrome": "Your window onto the whole web.",
+  "com.ui.uid.standard-desktop": "Office Wi-Fi and VPN? I'll get you on.",
+  "com.apple.systempreferences": "Every switch on this Mac lives here.",
+  "com.apple.Preview": "Open images and PDFs, and scribble on them.",
+  "local.liangxiang": "Hover any Dock icon and it will come out to say hi.",
+  "folder": "Click me to fan out the files inside.",
+  "trash": "Toss it here. You can get it back until I'm emptied."
+}

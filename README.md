@@ -1,79 +1,76 @@
-# 亮相 Liangxiang
+# Liangxiang 亮相
 
-把鼠标停在 macOS 的 Dock 图标上，图标里的图形会跳出来，演一小段，告诉你它是干什么的、现在怎么样。
+English · [中文](README.zh-CN.md)
 
-*Hover a macOS Dock icon and its glyph jumps out in 3D to act out what the app does and how it is doing. English notes [below](#english).*
+Hover a macOS Dock icon and its glyph jumps out in 3D, then acts out what the app does and how it is doing.
 
-[![演示](media/demo.gif)](media/demo.mp4)
+*Liangxiang* (亮相) is the moment in Chinese opera when a performer strikes a pose for the audience.
 
-[完整视频](media/demo.mp4)。画面由应用自己的动画代码在模拟的 Dock 里录制，状态是示例数据。
+[![Demo](media/demo.en.gif)](media/demo.en.mp4)
 
-## 动作在说什么
+[Full video](media/demo.en.mp4). It was recorded with the app's own animation code in a mock Dock, using sample status data.
 
-**它是干什么的**：Slack 炸成几块再拼回来，鲸鱼喷水，废纸篓把文件吃掉，Antigravity 失重翻身，其他图标会掏出自己管的东西。
+## What the moves mean
 
-**它现在怎么样**，全部取自本机的真实状态：
+**What the app does:** Slack bursts apart and reassembles, the whale spouts, the Trash eats files, Antigravity floats and flips. Other icons pull out the things they look after.
 
-| 状态 | 动作 |
+**How it is doing**, from real data on your Mac:
+
+| State | Move |
 |---|---|
-| 没有运行 | 演完就打盹，冒 Z |
-| 两周以上没打开 | 跳出来时抖落一层灰 |
-| CPU 占用高 | 动作变快，头顶冒汽 |
-| 有 N 条待处理 | 掉 N 颗珠子（最多 8 颗），一直跳着催你 |
+| Not running | Performs, then dozes off with a trail of Zs |
+| Not opened for two weeks | Shakes off a layer of dust |
+| High CPU use | Moves faster and steams |
+| N items waiting | Drops N beads (up to 8) and keeps hopping at you |
 
-## 安装
+## Install
 
-需要 macOS 14 或更高版本，以及 Xcode 16 或对应的命令行工具。
+You need macOS 14 or later, and Xcode 16 or later or the matching command line tools.
 
 ```bash
 git clone https://github.com/starding/liangxiang.git
 cd liangxiang
 ./build.sh
-ditto build/亮相.app ~/Applications/亮相.app
-open ~/Applications/亮相.app
+ditto build/Liangxiang.app ~/Applications/Liangxiang.app
+open ~/Applications/Liangxiang.app
 ```
 
-第一次打开后，按窗口提示在“系统设置 → 隐私与安全性 → 辅助功能”里打开「亮相」。这个权限用来识别指针停在哪个 Dock 图标上。应用不联网。
+On first launch, follow the window to turn on Liangxiang under System Settings → Privacy & Security → Accessibility. The app uses this to tell which Dock icon you are hovering. It makes no network requests.
 
-默认是临时签名，重新编译并替换后，需要重新打开一次这个权限。
+Builds are ad-hoc signed by default, so you need to grant access again after you rebuild and replace the app.
 
-## 改台词和动作
+The app is in Chinese on a Chinese system and in English everywhere else. To choose for this app only, go to System Settings → General → Language & Region → Applications.
 
-放在 `~/Library/Application Support/Liangxiang/`，保存后下次悬停生效，键是应用的 Bundle ID。
+## Change the lines and moves
 
-`intros.json` 是台词：
+Put these files in `~/Library/Application Support/Liangxiang/`. Changes apply on the next hover. Keys are bundle IDs.
+
+`intros.en.json` holds the English lines, `intros.json` the Chinese ones:
 
 ```json
-{ "com.apple.finder": "文件都归我管，找东西先来问我。" }
+{ "com.apple.finder": "I keep all your files. Lost something? Ask me." }
 ```
 
-`acts.json` 是动作，写法是「动作 道具 道具 道具」。道具可以是 [SF Symbols](https://developer.apple.com/sf-symbols/) 的名字，也可以是几个字母：
+`acts.json` holds the moves, written as a move followed by up to three props. A prop is an [SF Symbols](https://developer.apple.com/sf-symbols/) name or a few letters:
 
 ```json
 { "com.apple.finder": "plain doc.fill folder.fill photo.fill" }
 ```
 
-| 动作 | 效果 | 动作 | 效果 |
+| Move | Effect | Move | Effect |
 |---|---|---|---|
-| `plain` | 蹦跳 | `grow` | 零件逐根长高 |
-| `windmill` | 像风车一样转 | `steps` | 零件接力跳 |
-| `spout` | 喷水 | `clones` | 分身 |
-| `float` | 失重 | `beat` | 心跳 |
-| `burst` | 零件四散再聚拢 | `swallow` | 吞下道具 |
+| `plain` | Hops | `grow` | Parts grow one by one |
+| `windmill` | Spins like a windmill | `steps` | Parts hop in turn |
+| `spout` | Spouts water | `clones` | Splits into copies |
+| `float` | Goes weightless | `beat` | Beats like a heart |
+| `burst` | Parts scatter and regroup | `swallow` | Eats the props |
 
-## 怎么做到的
+## How it works
 
-- `Sculptor.swift`：从图标边缘向内识别底板，把图形抠下来，补全底板，再按连通区域拆成零件。拆不开的图标整块出场。
-- `Motion.swift`：所有动作都是「时间 → 姿态」的函数，包括蓄力、重力、压扁拉长和落地余震，采样成 Core Animation 关键帧。
-- `Dock.swift`：通过辅助功能接口监听 Dock 当前选中的图标。
+- `Sculptor.swift` finds the background plate from the icon's edge inward, cuts out the glyph, fills in the plate, and splits the glyph into connected parts. Icons that cannot be separated come out whole.
+- `Motion.swift` defines every move as a function from time to pose, with anticipation, gravity, squash and stretch, and landing aftershocks. These are sampled into Core Animation keyframes.
+- `Dock.swift` watches the Dock's selected item through the Accessibility API.
 
-## English
+## License
 
-- **What it does:** Slack bursts apart and reassembles, the whale spouts, the Trash swallows files.
-- **How it is doing:** apps that are not running doze off, busy ones speed up and steam, and pending badges drop as beads.
-- **Build:** run `./build.sh` (macOS 14+, Xcode 16+ or its command line tools), then grant Accessibility access so the app can tell which Dock icon you are hovering. It makes no network requests.
-- **Language:** the built-in lines are in Chinese. Override them in `~/Library/Application Support/Liangxiang/intros.json`.
-
-## 许可
-
-[MIT](LICENSE)。演示中出现的应用图标和名称归各自所有者所有，本项目与它们没有关联。
+[MIT](LICENSE). App icons and names shown in the demo belong to their owners. This project is not affiliated with them.

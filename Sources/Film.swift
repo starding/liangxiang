@@ -10,14 +10,14 @@ final class Film: NSObject, SCRecordingOutputDelegate {
     static let W: CGFloat = 720, H: CGFloat = 405, icon: CGFloat = 54
 
     let scenes = [
-        Scene(app: "Slack", caption: "鼠标停上去，它就出来介绍自己", status: "已运行 3 小时", tone: .running, mood: Mood(), hold: 3.9),
-        Scene(app: "Finder", caption: "掏出它管的东西", status: "运行中", tone: .running, mood: Mood(), hold: 3.4),
-        Scene(app: "DeepSeek", caption: "鲸鱼会喷水", status: "已运行 40 分钟", tone: .running, mood: Mood(), hold: 3.4),
-        Scene(app: "Antigravity", caption: "名叫反重力，就真的失重", status: "已运行 2 小时", tone: .running, mood: Mood(), hold: 3.5),
-        Scene(app: "Trash", caption: "废纸篓负责吃", status: nil, tone: .idle, mood: Mood(), hold: 3.2),
-        Scene(app: "Gmail", caption: "4 条待处理，掉 4 颗珠子催你", status: "4 条待处理", tone: .alert, mood: Mood(alerts: 4), hold: 5.6),
-        Scene(app: "Claude", caption: "CPU 高，就转得飞快还冒汽", status: "已运行 5 小时 · CPU 120%", tone: .running, mood: Mood(load: 1.2), hold: 4.4),
-        Scene(app: "Gemini", caption: "太久没打开，抖抖灰，接着睡", status: "上次打开：3周前", tone: .idle, mood: Mood(asleep: true, dusty: true), hold: 7.0),
+        Scene(app: "Slack", caption: T("鼠标停上去，它就出来介绍自己", "Hover an icon and it introduces itself"), status: T("已运行 3 小时", "Up 3 hr"), tone: .running, mood: Mood(), hold: 3.9),
+        Scene(app: "Finder", caption: T("掏出它管的东西", "It pulls out what it looks after"), status: T("运行中", "Running"), tone: .running, mood: Mood(), hold: 3.4),
+        Scene(app: "DeepSeek", caption: T("鲸鱼会喷水", "The whale spouts"), status: T("已运行 40 分钟", "Up 40 min"), tone: .running, mood: Mood(), hold: 3.4),
+        Scene(app: "Antigravity", caption: T("名叫反重力，就真的失重", "Antigravity really floats"), status: T("已运行 2 小时", "Up 2 hr"), tone: .running, mood: Mood(), hold: 3.5),
+        Scene(app: "Trash", caption: T("废纸篓负责吃", "The Trash gets fed"), status: nil, tone: .idle, mood: Mood(), hold: 3.2),
+        Scene(app: "Gmail", caption: T("4 条待处理，掉 4 颗珠子催你", "4 waiting? 4 beads drop"), status: T("4 条待处理", "4 waiting for you"), tone: .alert, mood: Mood(alerts: 4), hold: 5.6),
+        Scene(app: "Claude", caption: T("CPU 高，就转得飞快还冒汽", "High CPU? It spins fast and steams"), status: T("已运行 5 小时 · CPU 120%", "Up 5 hr · CPU 120%"), tone: .running, mood: Mood(load: 1.2), hold: 4.4),
+        Scene(app: "Gemini", caption: T("太久没打开，抖抖灰，接着睡", "Unopened for weeks? Dusty, then back to sleep"), status: T("上次打开：3周前", "Last opened 3 weeks ago"), tone: .idle, mood: Mood(asleep: true, dusty: true), hold: 7.0),
     ]
     let order = ["Finder", "Gemini", "Slack", "DeepSeek", "Claude", "Antigravity", "Gmail", "Trash"]
     let out: URL
@@ -94,7 +94,7 @@ final class Film: NSObject, SCRecordingOutputDelegate {
     }
 
     func play(_ art: [String: Sculpture]) {
-        after(0.2) { self.say(self.caption, "亮相"); self.say(self.sub, "让 Dock 图标跳出来，演给你看") }
+        after(0.2) { self.say(self.caption, T("亮相", "Liangxiang")); self.say(self.sub, T("让 Dock 图标跳出来，演给你看", "Your Dock icons, putting on a show")) }
         var t = 2.1
         let lines = Intros.load(Intros.builtin)
         for (i, s) in scenes.enumerated() {
@@ -120,7 +120,7 @@ final class Film: NSObject, SCRecordingOutputDelegate {
             t += s.hold + 0.75
         }
         after(t + 0.3) {
-            self.say(self.caption, "亮相 · 开源"); self.say(self.sub, "github.com/starding/liangxiang")
+            self.say(self.caption, T("亮相 · 开源", "Liangxiang · Open source")); self.say(self.sub, "github.com/starding/liangxiang")
             CATransaction.begin(); CATransaction.setAnimationDuration(0.6); self.pointer.position = CGPoint(x: 600, y: 170); CATransaction.commit()
         }
         after(t + 2.8) { Task { try? await self.stream?.stopCapture() } }

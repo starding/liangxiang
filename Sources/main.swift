@@ -18,7 +18,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         Intros.ensureUserFile()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "theatermask.and.paintbrush", accessibilityDescription: "亮相")
+        statusItem.button?.image = NSImage(systemSymbolName: "theatermask.and.paintbrush", accessibilityDescription: T("亮相", "Liangxiang"))
         let m = NSMenu(); m.delegate = self; statusItem.menu = m
 
         home.enabled = enabled
@@ -54,7 +54,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if window == nil {
             let c = NSHostingController(rootView: Home(s: home)); c.sizingOptions = [.preferredContentSize]
             let w = NSWindow(contentViewController: c)
-            w.title = "亮相"; w.styleMask = [.titled, .closable]; w.isReleasedWhenClosed = false
+            w.title = T("亮相", "Liangxiang"); w.styleMask = [.titled, .closable]; w.isReleasedWhenClosed = false
             window = w
         }
         if window?.isVisible != true { window?.center() }
@@ -67,7 +67,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard !demoing, let s = window?.screen ?? NSScreen.main else { return }
         demoing = true
         let f = CGRect(x: s.frame.midX - 20, y: s.frame.minY + 5, width: 41, height: 53)
-        stage.show(DockItem(element: AXUIElementCreateSystemWide(), title: "亮相", subrole: "", url: Bundle.main.bundleURL, badge: nil, fixedFrame: f))
+        stage.show(DockItem(element: AXUIElementCreateSystemWide(), title: T("亮相", "Liangxiang"), subrole: "", url: Bundle.main.bundleURL, badge: nil, fixedFrame: f))
         DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [self] in
             demoing = false
             if stage.current?.fixedFrame != nil { stage.hide() }
@@ -100,13 +100,13 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         func add(_ t: String, _ s: Selector, on: Bool = false) {
             let i = NSMenuItem(title: t, action: s, keyEquivalent: ""); i.target = self; i.state = on ? .on : .off; m.addItem(i)
         }
-        add("打开亮相", #selector(showHome))
-        if !AXIsProcessTrusted() { add("打开辅助功能权限…", #selector(openAccess)); m.addItem(.separator()) }
-        add("启用", #selector(toggle), on: enabled)
-        add("登录时打开", #selector(login), on: SMAppService.mainApp.status == .enabled)
-        add("编辑介绍词…", #selector(edit))
+        add(T("打开亮相", "Open Liangxiang"), #selector(showHome))
+        if !AXIsProcessTrusted() { add(T("打开辅助功能权限…", "Grant Accessibility Access…"), #selector(openAccess)); m.addItem(.separator()) }
+        add(T("启用", "Enabled"), #selector(toggle), on: enabled)
+        add(T("登录时打开", "Open at Login"), #selector(login), on: SMAppService.mainApp.status == .enabled)
+        add(T("编辑介绍词…", "Edit Lines…"), #selector(edit))
         m.addItem(.separator())
-        add("退出亮相", #selector(quit))
+        add(T("退出亮相", "Quit Liangxiang"), #selector(quit))
     }
     @objc func openAccess() {
         // 带提示的查询会把「亮相」登记进系统列表，否则列表里可能没有它
@@ -173,7 +173,7 @@ if args.count >= 4, args[1] == "--play" {   // 不动指针，依次播放并只
     app.run()
 }
 if args.count == 2, args[1] == "--check" { let d = Dock(); d.attach(); print("辅助功能权限", AXIsProcessTrusted(), "Dock 监听", d.attached); exit(0) }
-if #available(macOS 15.0, *), args.count == 3, args[1] == "--film" {
+if #available(macOS 15.0, *), args.count >= 3, args[1] == "--film" {
     app.setActivationPolicy(.accessory)
     let film = Film(args[2]); film.run(); app.run()
 }
