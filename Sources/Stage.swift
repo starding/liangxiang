@@ -98,7 +98,7 @@ final class Act {
         floor = c.y + cs.height; span = c.x...(c.x + cs.width)
         let act = Intros.act(item)
         names = act.props
-        var kind = act.kind ?? (art.parts.count > 2 ? .steps : .plain)
+        var kind = act.kind ?? art.move.kind
         if art.parts.isEmpty, [.burst, .grow, .steps].contains(kind) { kind = .plain }   // 拆不开就蹦跳
         motion = Motion(home: CGPoint(x: home.x - peak.x, y: home.y - peak.y), homeSize: homeScale, kind: kind, mood: intro.mood,
                         side: item.title.unicodeScalars.reduce(0) { $0 + Int($1.value) } % 2 == 0 ? 1 : -1)
@@ -107,7 +107,7 @@ final class Act {
         view.layer!.addSublayer(layer)
         layer.frame = view.bounds
         // 图形出去后盖住 Dock 里的原图标，避免同时看到两个
-        tile.contents = mode == .nudge ? art.cleanTile : art.emptyTile
+        tile.contents = mode == .nudge ? art.nudge.last : art.emptyTile
         tile.frame = icon; tile.contentsGravity = .resize; tile.minificationFilter = .trilinear
         if let b = item.badge, !b.isEmpty {     // 给右上角的角标留个口子
             let u = icon.width / 39, r = 7.7 * u, w = 2*r + CGFloat(b.count - 1) * 6 * u
@@ -143,19 +143,17 @@ final class Act {
                 let g = CATransformLayer()
                 let a = CGPoint(x: q.box.midX, y: motion.kind == .burst ? q.box.midY : q.box.minY)   // 长高时以底部为支点
                 g.anchorPoint = a; g.frame = actor.bounds
-                if mode == .nudge { extrude(g, q.bare, q.bare, 0) } else { extrude(g, q.front, q.side, 8) }
-                 body.addSublayer(g)
+                extrude(g, q.front, q.side, 8); body.addSublayer(g)
                 partLayers.append((g, CGPoint(x: (a.x - 0.5) * Act.size, y: (a.y - 0.5) * Act.size)))
             }
-        } else if mode == .nudge { extrude(body, art.bare ?? art.front, art.side, 0) }
-        else { extrude(body, art.front, art.side, 14) }
+        } else { extrude(body, art.front, art.side, 14) }
         props.layer.frame = view.bounds; props.layer.zPosition = 400
         layer.addSublayer(props.layer)
         if mode == .peek {      // 只露出牌子上沿以上的部分，进出时不会从下面漏出来
             let clip = CALayer(); clip.masksToBounds = true
             clip.frame = CGRect(x: 0, y: c.y + cs.height/2, width: W, height: Act.size * 2); clip.bounds.origin = clip.frame.origin
             layer.addSublayer(clip); clip.addSublayer(actor)
-        } else { layer.addSublayer(actor) }
+        } else if mode == .full { layer.addSublayer(actor) }
     }
 
     private func extrude(_ t: CATransformLayer, _ front: CGImage, _ side: CGImage, _ steps: Int) {
@@ -163,7 +161,7 @@ final class Act {
             let l = CALayer(); l.frame = actor.bounds
             l.contents = (i == 0 || i == steps) ? front : side
             l.contentsScale = scale; l.minificationFilter = .trilinear; l.allowsEdgeAntialiasing = true
-            l.zPosition = steps == 0 ? 0 : -Act.depth/2 + Act.depth * CGFloat(i) / CGFloat(steps)
+            l.zPosition = -Act.depth/2 + Act.depth * CGFloat(i) / CGFloat(steps)
             t.addSublayer(l)
         }
     }
@@ -219,8 +217,8 @@ final class Act {
         switch mode {
         case .nudge:
             guard !calm else { layer.isHidden = true; return }
-            play(Motion.nudge, withCard: false, "in") { self.motion.nudge($0, symmetry: self.art.symmetry, whole: self.art.cleanTile == nil) }
-            playParts(Motion.nudge) { self.motion.nudgePart($0, self.partLayers.count, at: $1, $2) }
+            let a = CAKeyframeAnimation(keyPath: "contents"); a.values = art.nudge; a.duration = Instinct.duration; a.calculationMode = .discrete
+            tile.add(a, forKey: "nudge")
             return
         case .peek:
             fade(card.layer!, 0, 1, 0.07)
@@ -318,7 +316,7 @@ final class Stage {
         a.enter()
         CATransaction.commit()
         act = a; live += 1
-        if mode == .nudge { DispatchQueue.main.asyncAfter(deadline: .now() + Motion.nudge) { [weak self, weak a] in if let a, self?.act === a { self?.hide() } } }
+        if mode == .nudge { DispatchQueue.main.asyncAfter(deadline: .now() + Instinct.duration) { [weak self, weak a] in if let a, self?.act === a { self?.hide() } } }
     }
     func hide() {
         guard let a = act else { return }

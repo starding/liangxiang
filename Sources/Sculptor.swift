@@ -2,7 +2,7 @@ import AppKit
 
 /// 图形里互不相连的一块，可以单独动
 struct Part {
-    let front: CGImage, side: CGImage, bare: CGImage
+    let front: CGImage, side: CGImage
     let box: CGRect   // 占整图的比例，原点在左下
 }
 
@@ -12,9 +12,8 @@ struct Sculpture {
     let side: CGImage       // 侧面，用来叠出厚度
     let emptyTile: CGImage  // 挖掉图形后的底板；整块出场时是一块同形状的灰底
     let foot: CGFloat       // 图形最低处离图片底边的比例，用来让它踩在卡片上
-    var bare: CGImage? = nil        // 只有图形、不带描边，放回底板上看不出接缝
-    var cleanTile: CGImage? = nil   // 没有图形痕迹的底板；原位小动作时垫在下面，整块图标没有
-    var symmetry = 0        // 转多少分之一圈后和原来一样；0 表示转不回来
+    var move = Instinct.wag     // 平时的小动作，由形状决定
+    var nudge: [CGImage] = []   // 预先画好的每一帧
     var parts: [Part] = []  // 只有一块时为空
     var accent = NSColor.systemGray
 }
@@ -124,25 +123,6 @@ enum Sculptor {
         return o
     }
 
-    /// 绕中心转 1/k 圈后形状和颜色都对得上，就是 k 重对称（风车是 5）
-    static func symmetry(_ c: [RGB], _ mask: [Bool]) -> Int {
-        let q = Float(n) / 2
-        for k in stride(from: 10, through: 3, by: -1) {
-            let a = 2 * Float.pi / Float(k), ca = cos(a), sa = sin(a)
-            var bad: Float = 0, all: Float = 0
-            for y in stride(from: 0, to: n, by: 4) { for x in stride(from: 0, to: n, by: 4) {
-                let dx = Float(x) - q, dy = Float(y) - q
-                let u = Int(q + dx*ca - dy*sa), v = Int(q + dx*sa + dy*ca)
-                guard u >= 0, v >= 0, u < n, v < n else { continue }
-                let i = y*n + x, j = v*n + u
-                if !mask[i] && !mask[j] { continue }
-                all += 1; bad += mask[i] != mask[j] ? 1 : min(1, dist(c[i], c[j]) * 2)
-            } }
-            if all > 0, bad / all < 0.17 { return k }
-        }
-        return 0
-    }
-
     /// 图形的主色：越鲜艳的像素权重越大；黑白图形返回灰色
     static func accent(_ c: [RGB], _ mask: [Bool]) -> NSColor {
         var bins = [Int: (RGB, Float)]()
@@ -171,6 +151,8 @@ enum Sculptor {
         var c = [RGB](repeating: .zero, count: n*n), m = [Bool](repeating: false, count: n*n)
         for i in 0..<n*n where px[i*4+3] > 240 { c[i] = RGB(Float(px[i*4]), Float(px[i*4+1]), Float(px[i*4+2])) / 255; m[i] = true }
         out.accent = accent(c, m)
+        let puppet = Puppet(px: px, ink: nil, plate: nil)
+        out.move = puppet.move; out.nudge = puppet.render()
         return out
     }
 
@@ -222,13 +204,12 @@ enum Sculptor {
 
         let near = distance(to: solid)
         let w: Float = 15
-        var front = [UInt8](repeating: 0, count: N*4), side = front, bare = front, empty = px, clean = px
+        var front = [UInt8](repeating: 0, count: N*4), side = front, empty = px
         for i in 0..<N {
             let shell = 1 - smooth(near[i], w - 1.5, w + 0.5)
             if shell > 0 {
                 let a = near[i] < 4 ? alpha[i] : 0
                 write(&front, i, plate[i]*(1-a) + c[i]*a, shell)
-                if a > 0 { write(&bare, i, c[i], a) }
                 let lum = plate[i].sum() / 3
                 write(&side, i, lum < 0.3 ? plate[i]*0.6 + 0.2 : plate[i]*0.68, shell)
             }
@@ -238,24 +219,26 @@ enum Sculptor {
                 if hole > 0 {
                     let lum = plate[i].sum() / 3
                     let pit = lum < 0.3 ? plate[i] + 0.07 : plate[i]*0.9
-                    write(&clean, i, c[i]*(1-hole) + plate[i]*hole, 1)
                     write(&empty, i, c[i]*(1-hole) + pit*hole, 1)
                 }
             }
         }
         var out = Sculpture(front: small(cgImage(front)), side: small(cgImage(side)), emptyTile: small(cgImage(empty)), foot: foot(front))
         out.accent = accent(c, solid)
-        out.cleanTile = small(cgImage(clean)); out.bare = small(cgImage(bare)); out.symmetry = symmetry(c, solid)
+        var ink = alpha
+        for i in 0..<N where near[i] >= 4 { ink[i] = 0 }
+        let puppet = Puppet(px: px, ink: ink, plate: plate)
+        out.move = puppet.move; out.nudge = puppet.render()
         comps.sort { $0.count > $1.count }
         let kept = comps.prefix(9).filter { $0.count > total / 60 }
         if kept.count > 1 {
             let owner = nearest(kept.map { $0 })
             for (k, comp) in kept.enumerated() {
-                var f = [UInt8](repeating: 0, count: N*4), sd = f, br = f
-                for i in 0..<N where owner[i] == k { for b in 0..<4 { f[i*4+b] = front[i*4+b]; sd[i*4+b] = side[i*4+b]; br[i*4+b] = bare[i*4+b] } }
+                var f = [UInt8](repeating: 0, count: N*4), sd = f
+                for i in 0..<N where owner[i] == k { for b in 0..<4 { f[i*4+b] = front[i*4+b]; sd[i*4+b] = side[i*4+b] } }
                 let xs = comp.map { $0 % n }, ys = comp.map { $0 / n }, q = CGFloat(n)
                 let x0 = CGFloat(xs.min()!), x1 = CGFloat(xs.max()! + 1), y0 = CGFloat(ys.min()!), y1 = CGFloat(ys.max()! + 1)
-                out.parts.append(Part(front: small(cgImage(f)), side: small(cgImage(sd)), bare: small(cgImage(br)), box: CGRect(x: x0/q, y: 1 - y1/q, width: (x1-x0)/q, height: (y1-y0)/q)))
+                out.parts.append(Part(front: small(cgImage(f)), side: small(cgImage(sd)), box: CGRect(x: x0/q, y: 1 - y1/q, width: (x1-x0)/q, height: (y1-y0)/q)))
             }
             out.parts.sort { $0.box.midX < $1.box.midX }
         }

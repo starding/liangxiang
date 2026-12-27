@@ -18,6 +18,8 @@ Bring your macOS Dock icons to life. They stir in place when you hover, peek out
 | Something is new | It peeks out from behind a one-line sign, once per event |
 | Hover with ⌥ held | It jumps out for the full show |
 
+The everyday move comes from the icon's shape, with nothing to configure per app: paired dots blink, two-tone seams flap like wings, bars on a shared baseline grow, symmetric shapes turn, and lopsided ones wag their tails.
+
 News means more items waiting, CPU use above one full core (at most once every four hours), or an app you have not opened for two weeks.
 
 Third-party apps with their own Dock tile plug-in, such as Ghostty, stay still on a normal hover because their current icon cannot be read.
@@ -80,7 +82,8 @@ Put these files in `~/Library/Application Support/Liangxiang/`. Changes apply on
 ## How it works
 
 - `Sculptor.swift` finds the background plate from the icon's edge inward, cuts out the glyph, fills in the plate, and splits the glyph into connected parts. Icons that cannot be separated come out whole.
-- `Motion.swift` defines every move as a function from time to pose, with anticipation, gravity, squash and stretch, and landing aftershocks. These are sampled into Core Animation keyframes.
+- `Instinct.swift` reads color regions, seams, symmetry and balance to pick the everyday move, then draws its frames.
+- `Motion.swift` defines the peek and full-show moves, each as a function from time to pose, with anticipation, gravity, squash and stretch, and landing aftershocks. These are sampled into Core Animation keyframes.
 - `Dock.swift` watches the Dock's selected item through the Accessibility API.
 
 ## License

@@ -21,6 +21,19 @@ enum Kind: String {
     case clones, beat, swallow           // 分身、心跳、吞下道具
 }
 
+extension Instinct {
+    /// 名单里没有的应用，完整表演也按形状来
+    var kind: Kind {
+        switch self {
+        case .grow: return .grow
+        case .burst: return .burst
+        case .relay: return .steps
+        case .spin, .roll: return .windmill
+        case .wag, .blink, .flap, .flutter, .bulge: return .plain
+        }
+    }
+}
+
 /// 零件相对原位的姿态
 struct PartPose { var x: CGFloat = 0, y: CGFloat = 0, z: CGFloat = 0, sx: CGFloat = 1, sy: CGFloat = 1, spin: CGFloat = 0 }
 
@@ -33,41 +46,10 @@ struct Motion {
 
     static let crouch = 0.13, flight = 0.56
     static let land = crouch + flight
-    static let nudge = 0.55, peek = 1.1, entry = 3.5, act = 0.84, fold = 2.85, loop = 6.4, leave = 0.4
+    static let peek = 1.1, entry = 3.5, act = 0.84, fold = 2.85, loop = 6.4, leave = 0.4
 
     static func ease(_ t: Double, _ a: Double, _ b: Double) -> CGFloat { let u = min(max((t-a)/(b-a), 0), 1); return CGFloat(u*u*(3-2*u)) }
     static func ring(_ t: Double, _ speed: Double, _ decay: Double) -> CGFloat { t < 0 ? 0 : CGFloat(exp(-decay*t) * sin(speed*t)) }
-
-    /// 平时悬停：不离开图标，只在原位动一下。首尾都是原样。
-    func nudge(_ t: Double, symmetry k: Int, whole: Bool) -> Pose {
-        var p = Pose(); p.size = homeSize
-        let D = Motion.nudge, e = Motion.ease, bump = CGFloat(sin(.pi * min(1, t / D)))
-        let sway = CGFloat(sin(2 * .pi * t / D)) * bump
-        if whole { p.size *= 1 + 0.05 * bump; return p }       // 拆不开的只能盖着原图标微微鼓一下
-        switch kind {
-        case .windmill: p.wheel = k > 0 ? -side * 2 * .pi / CGFloat(k) * e(t, 0, D * 0.9) : -side * 0.4 * sway
-        case .spout: p.lean = side * 0.2 * sway
-        case .float: p.y = 3 * bump; p.lean = side * 0.1 * sway
-        case .beat: p.size *= 1 + 0.13 * CGFloat(max(0, sin(.pi * t / 0.24)) * (t < 0.24 ? 1 : 0) + max(0, sin(.pi * (t - 0.26) / 0.24)) * (t > 0.26 && t < 0.5 ? 0.6 : 0))
-        case .swallow: p.squash(0.12 * sway)
-        case .clones: p.turn = side * 0.7 * sway
-        case .plain: p.turn = side * 0.55 * bump; p.lean = -side * 0.05 * bump
-        case .burst, .grow, .steps: break                       // 由零件来动
-        }
-        return p
-    }
-    func nudgePart(_ i: Int, _ n: Int, at o: CGPoint, _ t: Double) -> PartPose {
-        var p = PartPose()
-        let D = Motion.nudge, bump = CGFloat(sin(.pi * min(1, t / D)))
-        let u = min(max((t - Double(i) * (D - 0.26) / Double(max(1, n - 1))) / 0.26, 0), 1), hop = CGFloat(sin(.pi * u))
-        switch kind {
-        case .burst: p.x = o.x * 0.17 * bump; p.y = o.y * 0.17 * bump
-        case .grow: p.sy = 1 + 0.16 * hop
-        case .steps: p.y = 8 * hop
-        default: break
-        }
-        return p
-    }
 
     /// 有新情况：从牌子后面冒出半个身子，左右看一眼就停住
     func peek(_ t: Double) -> Pose {

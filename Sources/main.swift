@@ -223,6 +223,18 @@ if #available(macOS 15.0, *), args.count >= 3, args[1] == "--film" {
     app.setActivationPolicy(.accessory)
     let film = Film(args[2]); film.run(); app.run()
 }
+if args.count >= 4, args[1] == "--moves" {   // 检查表：每个图标判断成什么动作、几个关键帧
+    let apps = Array(args[3...]), s = 88, shots = [0, 4, 9, 13, 18, 23, 27, 32], cols = 3
+    let rows = (apps.count + cols - 1) / cols, w = s * (shots.count + 1)
+    let ctx = CGContext(data: nil, width: cols * w, height: rows * s, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.setFillColor(CGColor(red: 0.45, green: 0.6, blue: 0.75, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: cols * w, height: rows * s))
+    for (i, a) in apps.enumerated() {
+        let t = Date(), r = Sculptor.sculpt(NSWorkspace.shared.icon(forFile: a))
+        print(i, URL(fileURLWithPath: a).lastPathComponent, r.move.rawValue, Int(-t.timeIntervalSinceNow * 1000), "ms")
+        for (k, f) in shots.enumerated() { ctx.draw(r.nudge[f], in: CGRect(x: (i % cols) * w + k * s, y: (rows - 1 - i / cols) * s, width: s, height: s)) }
+    }
+    savePNG(ctx.makeImage()!, args[2]); exit(0)
+}
 let delegate = Delegate()
 app.delegate = delegate
 app.setActivationPolicy(.accessory)
