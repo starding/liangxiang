@@ -17,6 +17,7 @@ struct Home: View {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 84, height: 84)
             if s.trusted {
                 Text(s.enabled ? T("把指针停在 Dock 图标上", "Hover any Dock icon") : T("已暂停", "Paused")).font(.system(size: 17, weight: .semibold))
+                Text(T("按住 ⌥ 看完整表演", "Hold ⌥ for the full show")).font(.system(size: 13)).foregroundStyle(.secondary).padding(.top, -12)
                 VStack(spacing: 12) {
                     row(T("启用", "Enabled"), Binding(get: { s.enabled }, set: { s.setEnabled($0) }))
                     row(T("登录时打开", "Open at login"), Binding(get: { s.login }, set: { _ in s.toggleLogin() }))

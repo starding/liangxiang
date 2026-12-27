@@ -53,6 +53,16 @@ final class Dock {
         pid = app.processIdentifier; list = l; observer = o
     }
 
+    /// 每个应用当前的角标数字
+    func badges() -> [String: Int] {
+        guard let list, let kids = Dock.value(list, "AXChildren") as? [AXUIElement] else { return [:] }
+        var out = [String: Int]()
+        for e in kids where Dock.value(e, "AXSubrole") as? String == "AXApplicationDockItem" {
+            if let u = Dock.value(e, "AXURL") as? URL, let id = Bundle(url: u)?.bundleIdentifier { out[id] = Int(Dock.value(e, "AXStatusLabel") as? String ?? "") ?? 0 }
+        }
+        return out
+    }
+
     func selected() -> DockItem? {
         guard let list, let e = (Dock.value(list, "AXSelectedChildren") as? [AXUIElement])?.first else { return nil }
         return Dock.item(e)

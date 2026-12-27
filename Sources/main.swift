@@ -8,6 +8,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var pending: DispatchWorkItem?
     var muted: CGPoint?   // 点击之后，指针离开该图标前不再出场
     var demoing = false
+    var greeted: AXUIElement?
     let home = HomeState()
     var window: NSWindow?
     var enabled: Bool {
@@ -41,6 +42,10 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if t != self.home.trusted { self.home.trusted = t; if t { self.showHome() } }
         }
         Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.checkPointer() }
+        Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in if let d = self?.dock { News.settle(d.badges()) } }
+        NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] e in
+            if e.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .option { self?.optionPressed() }
+        }
         NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             self?.pending?.cancel(); self?.muted = NSEvent.mouseLocation; self?.stage.hide()
         }
@@ -74,18 +79,52 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// 平时原位动一下；有新情况探头说一句；按住 ⌥ 才完整表演
     func hover(_ item: DockItem?) {
         pending?.cancel()
-        guard enabled, let item, !item.subrole.contains("Separator"), !item.title.isEmpty else { if !demoing { stage.hide() }; return }
-        if let c = stage.current, CFEqual(c.element, item.element) { return }
-        if let p = muted { if item.frame.contains(p) { return }; muted = nil }
-        // 已有图标在场时切换更快；首次停留稍等，避免路过就触发
-        let w = DispatchWorkItem { [weak self] in
-            guard let self, let now = self.dock.selected(), CFEqual(now.element, item.element) else { return }
-            self.stage.show(now)
+        guard enabled, let item, !item.subrole.contains("Separator"), !item.title.isEmpty else {
+            greeted = nil
+            if !demoing { stage.hide() }
+            return
         }
+        if let g = greeted, CFEqual(g, item.element) { return }    // 这次停留已经打过招呼
+        if let c = stage.current, !CFEqual(c.element, item.element) { stage.hide() }
+        if let p = muted { if item.frame.contains(p) { return }; muted = nil }
+        let w = DispatchWorkItem { [weak self] in self?.greet(item, was: item.frame) }
         pending = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + (stage.current == nil ? 0.3 : 0.1), execute: w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: w)
+    }
+
+    /// 等 Dock 滑到位再开始，否则位置会偏
+    private func greet(_ item: DockItem, was: CGRect) {
+        let now = item.frame
+        guard now == was else {
+            let w = DispatchWorkItem { [weak self] in self?.greet(item, was: now) }
+            pending = w; DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: w)
+            return
+        }
+        let full = NSEvent.modifierFlags.contains(.option)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let intro = Intros.make(item)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.enabled, let s = self.dock.selected(), CFEqual(s.element, item.element), self.muted == nil else { return }
+                if let g = self.greeted, CFEqual(g, item.element) { return }
+                self.greeted = item.element
+                let id = item.url.flatMap { Bundle(url: $0)?.bundleIdentifier }
+                let news = id.flatMap { News.take($0, intro.mood) }
+                if full { self.stage.show(s, intro: intro) }
+                else if let news { self.stage.show(s, mode: .peek, intro: Intro(name: intro.name, line: "", status: news.text, tone: news.tone, mood: intro.mood)) }
+                else { self.stage.show(s, mode: .nudge, intro: intro) }
+            }
+        }
+    }
+
+    /// 已经停在图标上时再按 ⌥，也能看完整表演
+    func optionPressed() {
+        guard enabled, muted == nil, stage.mode != .full, let s = dock.selected(), s.frame.contains(NSEvent.mouseLocation),
+              !s.subrole.contains("Separator"), !s.title.isEmpty else { return }
+        pending?.cancel(); greeted = s.element
+        stage.show(s)
     }
 
     /// Dock 偶尔不发送离开通知，用指针位置兜底
@@ -152,7 +191,7 @@ if args.count >= 4, args[1] == "--play" {   // 不动指针，依次播放并只
     let kids = (Dock.value(root, "AXChildren") as! [AXUIElement]).flatMap { Dock.value($0, "AXChildren") as? [AXUIElement] ?? [] }
     app.setActivationPolicy(.accessory)
     var t = 0.3
-    // 应用名后可加 :sleep :alert :busy 指定状态
+    // 应用名后可加 :sleep :alert :busy 指定状态，:nudge :peek 指定档位
     for (i, arg) in args[3...].enumerated() {
         let w = arg.split(separator: ":").map(String.init), name = w[0]
         let mood: Mood? = w.count < 2 ? nil : w[1] == "sleep" ? Mood(asleep: true, dusty: true) : w[1] == "alert" ? Mood(alerts: 4) : w[1] == "busy" ? Mood(load: 1.2) : Mood()
@@ -164,6 +203,13 @@ if args.count >= 4, args[1] == "--play" {   // 不动指针，依次播放并只
             p.arguments = ["-x", "-o", "-l\(stage.windowNumber)", "\(args[2])/\(n).png"]; try? p.run()
         }
         _ = stage.sculpture(for: it)
+        if w.count > 1, w[1] == "nudge" || w[1] == "peek" {
+            let nudge = w[1] == "nudge"
+            at(t) { stage.show(it, mode: nudge ? .nudge : .peek, intro: Intro(name: name, line: "", status: "3 条待处理", tone: .alert)) }
+            for (k, d) in (nudge ? [0.08, 0.16, 0.24, 0.32, 0.4, 0.48] : [0.08, 0.2, 0.4, 0.8, 1.5, 1.7]).enumerated() { at(t + d) { snap("p\(i)-\(k)") } }
+            at(t + 1.6) { stage.hide() }
+            t += 2.1; continue
+        }
         at(t) { stage.show(it, mood: mood) }
         for (k, d) in [0.3, 1.05, 1.5, 2.1, 2.7, 5.0].enumerated() { at(t + d) { snap("p\(i)-\(k)") } }
         at(t + 5.4) { stage.hide() }

@@ -2,7 +2,7 @@
 
 English · [中文](README.zh-CN.md)
 
-Hover a macOS Dock icon and its glyph jumps out in 3D, then acts out what the app does and how it is doing.
+Bring your macOS Dock icons to life. They stir in place when you hover, peek out when there is news, and put on a full 3D show when you hold ⌥.
 
 *Liangxiang* (亮相) is the moment in Chinese opera when a performer strikes a pose for the audience.
 
@@ -10,7 +10,19 @@ Hover a macOS Dock icon and its glyph jumps out in 3D, then acts out what the ap
 
 [Full video](media/demo.en.mp4). It was recorded with the app's own animation code in a mock Dock, using sample status data.
 
-## What the moves mean
+## Three levels
+
+| When | What it does |
+|---|---|
+| Normal hover | The glyph moves inside its icon for about half a second, with no card |
+| Something is new | It peeks out from behind a one-line sign, once per event |
+| Hover with ⌥ held | It jumps out for the full show |
+
+News means more items waiting, CPU use above one full core (at most once every four hours), or an app you have not opened for two weeks.
+
+Third-party apps with their own Dock tile plug-in, such as Ghostty, stay still on a normal hover because their current icon cannot be read.
+
+## What the full show means
 
 **What the app does:** Slack bursts apart and reassembles, the whale spouts, the Trash eats files, Antigravity floats and flips. Other icons pull out the things they look after.
 
