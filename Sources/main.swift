@@ -12,6 +12,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var aiming: AXUIElement?    // 正准备打招呼的图标
     var lastMove = Date.distantPast, lastPoint = CGPoint.zero
     var awake: NSObjectProtocol?
+    var lastSpot = CGPoint.zero    // 上一次核对时的指针位置
     let home = HomeState()
     var window: NSWindow?
     var enabled: Bool {
@@ -94,18 +95,20 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let g = greeted, CFEqual(g, item.element) { return }    // 这次停留已经打过招呼
         if let c = stage.current, !CFEqual(c.element, item.element) { stage.hide() }
         if let p = muted { if item.frame.contains(p) { return }; muted = nil }
-        aiming = item.element
+        aiming = item.element; lastSpot = CGPoint(x: -9999, y: 0)
         let from = NSEvent.mouseLocation
         let w = DispatchWorkItem { [weak self] in self?.greet(item, was: item.frame, from: from) }
         pending = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: w)
     }
 
     /// 等 Dock 滑到位再开始，否则位置会偏
     private func greet(_ item: DockItem, was: CGRect, from: CGPoint) {
         let now = item.frame
         // 自动隐藏的 Dock 滑出来之前，图标的位置在屏幕外面
-        guard now == was, NSScreen.screens.contains(where: { $0.frame.contains(now) }) else {
+        // 鼠标还在走就不算停留，横着划过 Dock 时一个都不惊动
+        let p = NSEvent.mouseLocation, walked = hypot(p.x - lastSpot.x, p.y - lastSpot.y); lastSpot = p
+        guard walked < 2.5, now == was, NSScreen.screens.contains(where: { $0.frame.contains(now) }) else {
             let w = DispatchWorkItem { [weak self] in self?.greet(item, was: now, from: from) }
             pending = w; DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: w)
             return
@@ -255,11 +258,19 @@ if args.count >= 4, args[1] == "--moves" {   // 检查表：鼠标从左边进�
             if sp.settled { still = f; if f > 110 { break } }
             let k = shots.firstIndex(of: f); if k == nil && f % 8 != 0 { continue }
             let u = Date(), img = sp.image(); draw = max(draw, -u.timeIntervalSinceNow * 1000)
-            if let k { ctx.draw(img, in: CGRect(x: (i % cols) * w + k * s, y: (rows - 1 - i / cols) * s, width: s, height: s)) }
+            if let k { ctx.draw(r.puppet.plain(), in: CGRect(x: (i % cols) * w + k * s, y: (rows - 1 - i / cols) * s, width: s, height: s)); ctx.draw(img, in: CGRect(x: (i % cols) * w + k * s, y: (rows - 1 - i / cols) * s, width: s, height: s)) }
         }
         print(i, URL(fileURLWithPath: a).lastPathComponent, r.move.rawValue, look == .standard ? "" : "\(look)", Int(made), "ms", String(format: "最慢一帧 %.1f ms，停稳 %.1f s", draw, Double(still) / 60))
     }
     savePNG(ctx.makeImage()!, args[2]); exit(0)
+}
+if args.count >= 4, args[1] == "--rest" {    // 静止时盖上去的那张图，用来和真实 Dock 截图比对：--rest 输出目录 应用路径…
+    for (i, a) in args[3...].enumerated() {
+        let it = DockItem(element: AXUIElementCreateSystemWide(), title: "", subrole: a == "-" ? "AXTrashDockItem" : "", url: a == "-" ? nil : URL(fileURLWithPath: a), badge: nil)
+        let sp = Spirit(Sculptor.sculpt(Look.image(it, Look.source(it))).puppet, from: .zero)
+        savePNG(sp.puppet.plain(), "\(args[2])/\(i).png")
+    }
+    exit(0)
 }
 let delegate = Delegate()
 app.delegate = delegate

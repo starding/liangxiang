@@ -178,10 +178,10 @@ final class Act {
         guard f.midY > 90 else { return .bottom }
         return f.midX < W/2 ? .left : .right
     }
-    /// Dock 项的区域四周有留白，图标在正中，比短边略小（实测：区域 41×53 时图标为 39）
+    /// Dock 项的区域四周有留白，图标在正中，边长比短边小 2，并对齐到整点（和真实截图逐像素比对得出）
     static func iconRect(_ f: CGRect, W: CGFloat) -> CGRect {
-        let s = min(f.width, f.height) * 39 / 41
-        return CGRect(x: f.midX - s/2, y: f.midY - s/2, width: s, height: s)
+        let s = (min(f.width, f.height) - 2).rounded()
+        return CGRect(x: f.minX.rounded() + ((f.width.rounded() - s) / 2).rounded(.down), y: f.maxY.rounded() - ((f.height.rounded() - s) / 2).rounded(.down) - s, width: s, height: s)
     }
 
     /// 把姿态函数采样成一组关键帧

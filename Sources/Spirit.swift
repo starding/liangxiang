@@ -32,7 +32,10 @@ final class Spirit {
         angle.v.x = side * (p.move == .roll ? 21.5 : max(2.7 * Spirit.grip.squareRoot() / Float(p.turns), 7))
     }
 
-    /// pointer 为 nil 表示鼠标已经离开
+    /// 起步从零长大，免得第一帧就歪
+    var ramp: Float { min(1, time / 0.14) }
+
+    /// pointer 为 nil 表示鼠标已经离开：很快收平，不拖尾巴
     func step(_ dt: Float, pointer: V?) {
         time += dt
         var v = V.zero
@@ -70,6 +73,13 @@ final class Spirit {
             var goal: Float = t > 0 && t < 0.2 ? 1 : 0
             if let p = pointer { let d = puppet.move == .burst ? p - c : V(p.x - c.x, 0); goal = max(goal, min(1, power * 1.4) * 0.9 * exp(-(d*d).sum() / 0.03) * (time > 0.3 ? 1 : 0)) }
             lift[i].step(dt, to: V(goal, 0), k: 330, c: 17)
+        }
+
+        if pointer == nil {
+            let k = exp(-dt * 20), notch = (angle.x.x * n / (2 * .pi)).rounded() * 2 * .pi / n
+            sway.x *= k; sway.v *= k; gaze.x *= k; puff.x *= k; puff.v *= k; power *= k; lid *= k; blinkAt = -9
+            angle.x.x = notch + (angle.x.x - notch) * k; angle.v *= k
+            for i in lift.indices { lift[i].x *= k; lift[i].v *= k }
         }
     }
 

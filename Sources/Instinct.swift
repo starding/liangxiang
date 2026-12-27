@@ -28,7 +28,7 @@ struct Puppet {
     private var blobs: [Blob] = []
     private(set) var comps: [Blob] = []
     private(set) var pivot = V(Float(m)/2, Float(m)/2), turns = 1, eyes: [Blob] = [], wings: [(Blob, V, V)] = []
-    private var top: Float = 0, foot = Float(m), ground: [RGB] = [], body: [Float] = [], rest: [Float] = [], parts: [[Float]] = []
+    private var top: Float = 0, foot = Float(m), ground: [RGB] = [], body: [Float] = [], rest: [Float] = [], still: [RGB] = [], parts: [[Float]] = []
     private var tail = (from: V.zero, axis: V(1, 0), len: Float(1), wavy: false)
 
     /// 输入 512 像素的数据；ink 为 nil 表示图形和底板分不开
@@ -240,10 +240,10 @@ struct Puppet {
         case .blink: parts = eyes.map { soft($0) }
         default: break
         }
+        still = paint(layers(Spirit(self, from: .zero)))
     }
 
-    /// 按姿势画一帧
-    func image(_ s: Spirit) -> CGImage {
+    private func layers(_ s: Spirit) -> [Layer] {
         let m = Float(Puppet.m), sway = s.sway.x * m, high = max(foot - top, 1)
         // 图形像插在底板上的草：脚下几乎不动，越往上被带得越远
         let bend: (V) -> V = { [foot] q in q - sway * (0.2 + 0.8 * min(max((foot - q.y) / high, 0), 1)) }
@@ -278,20 +278,43 @@ struct Puppet {
             let k = 1 / (1 - 0.42 * beat), o = pivot, half = m * 0.35
             ls = [Layer(ink: ink, from: { let q = bend($0), d = (q.x - o.x) * k; return V(o.x + d, q.y + m * 0.13 * beat * (abs(d) / half - 0.45)) })]
         case .wag:
-            let g = tail, n = V(-g.axis.y, g.axis.x), e = s.power * s.side, f = s.phase
+            let g = tail, n = V(-g.axis.y, g.axis.x), e = s.power * s.side * s.ramp, f = s.phase
             ls = [Layer(ink: ink, from: { let p = bend($0), u = min(max(((p - g.from) * g.axis).sum() / g.len, 0), 1.15)
                 let a = g.wavy ? m * 0.07 * sin(f - 7 * u) : m * 0.14 * pow(u, 1.7) * sin(f - 1.3 * u)
                 return p - n * (a * e) })]
         case .bulge:        // 整块图标：鼠标到哪里，哪里就像果冻一样鼓起来，边缘不动
             let o = V(m/2, m/2) + s.gaze.x * m * 5, a = 0.3 * s.puff.x.x, w = sway * 1.2, c = V(m/2, m/2)
-            ls = [Layer(ink: ink, from: { let e = ($0 - c) / (m * 0.46), v = (e*e).sum(); guard v < 1 else { return $0 }
+            ls = [Layer(ink: ink, from: { let e = ($0 - c) / (m * 0.38), v = (e*e).sum(); guard v < 1 else { return $0 }
                 let still = (1 - v) * (1 - v), d = ($0 - o) / (m * 0.4), r = (d*d).sum(), q = $0 - w * still
                 return r < 1 ? q - ($0 - o) * (a * (1 - r) * (1 - r) * min(1, 3 * still)) : q })]
         }
-        return compose(ground, ls)
+        return ls
     }
 
-    private func compose(_ ground: [RGB], _ ls: [Layer]) -> CGImage {
+    /// 按姿势画一帧。只画和静止时不一样的地方，其余透明，露出 Dock 自己的图标，底板才不会跟着跳
+    func image(_ s: Spirit) -> CGImage {
+        let W = Puppet.m, now = paint(layers(s))
+        var hit = [Float](repeating: 0, count: Puppet.M), px = [UInt8](repeating: 0, count: Puppet.M*4)
+        for i in 0..<Puppet.M where tile[i] > 0.02 { hit[i] = Sculptor.smooth(Sculptor.dist(now[i], still[i]), 0.003, 0.02) }
+        // 往外扩两圈再羽化，盖住影子的边，也不露接缝
+        for step in [1, W] {
+            var wide = hit
+            for i in 2*step..<Puppet.M - 2*step { wide[i] = max(hit[i], max(hit[i-step], hit[i+step]), max(hit[i-2*step], hit[i+2*step])) }
+            for i in step..<Puppet.M - step { hit[i] = (wide[i-step] + 2 * wide[i] + wide[i+step]) / 4 }
+        }
+        for i in 0..<Puppet.M where hit[i] > 0.004 && tile[i] > 0.02 { Sculptor.write(&px, i, simd_min(now[i] + Puppet.glow, RGB(repeating: 1)), hit[i] * tile[i]) }
+        return Puppet.cg(px)
+    }
+    /// 静止时的整张图，只用于检查
+    func plain() -> CGImage {
+        var px = [UInt8](repeating: 0, count: Puppet.M*4)
+        for i in 0..<Puppet.M { Sculptor.write(&px, i, simd_min(still[i] + Puppet.glow, RGB(repeating: 1)), tile[i]) }
+        return Puppet.cg(px)
+    }
+    /// Dock 画出来的图标比原图亮一点（实测约 5/255）
+    private static let glow: Float = 0.021
+
+    private func paint(_ ls: [Layer]) -> [RGB] {
         let W = Puppet.m; var out = ground
         for l in ls { for i in 0..<Puppet.M where tile[i] > 0.02 {
             let q = l.from(V(Float(i % W), Float(i / W)))
@@ -301,8 +324,10 @@ struct Puppet {
             for (k, w) in [(j, (1-tx)*(1-ty)), (j+1, tx*(1-ty)), (j+W, (1-tx)*ty), (j+W+1, tx*ty)] where l.ink[k] > 0 { a += l.ink[k]*w; c += col[k]*(l.ink[k]*w) }
             if a > 0 { out[i] = out[i]*(1-a) + c*l.shade }
         } }
-        var px = [UInt8](repeating: 0, count: Puppet.M*4)
-        for i in 0..<Puppet.M { Sculptor.write(&px, i, out[i], tile[i]) }
+        return out
+    }
+    private static func cg(_ px: [UInt8]) -> CGImage {
+        let W = m
         return CGImage(width: W, height: W, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: W*4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: CGDataProvider(data: Data(px) as CFData)!,
                        decode: nil, shouldInterpolate: true, intent: .defaultIntent)!
