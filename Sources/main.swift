@@ -104,7 +104,8 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 等 Dock 滑到位再开始，否则位置会偏
     private func greet(_ item: DockItem, was: CGRect, from: CGPoint) {
         let now = item.frame
-        guard now == was else {
+        // 自动隐藏的 Dock 滑出来之前，图标的位置在屏幕外面
+        guard now == was, NSScreen.screens.contains(where: { $0.frame.contains(now) }) else {
             let w = DispatchWorkItem { [weak self] in self?.greet(item, was: now, from: from) }
             pending = w; DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: w)
             return
@@ -113,7 +114,9 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.global(qos: .userInitiated).async {
             let intro = Intros.make(item)
             DispatchQueue.main.async { [self] in
-                if let a = self.aiming, CFEqual(a, item.element) { self.aiming = nil }
+                guard let a = self.aiming, CFEqual(a, item.element) else { return }
+                if item.frame != now { self.greet(item, was: item.frame, from: from); return }   // 准备的这会儿 Dock 又动了，重新等
+                self.aiming = nil
                 guard self.enabled, let s = self.dock.selected(), CFEqual(s.element, item.element), self.muted == nil else { return }
                 if let g = self.greeted, CFEqual(g, item.element) { return }
                 self.greeted = item.element

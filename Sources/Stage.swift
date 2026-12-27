@@ -83,6 +83,7 @@ final class Act {
         let icon = Act.iconRect(f, W: W)
         home = CGPoint(x: icon.midX, y: icon.midY)
         homeScale = icon.width / Act.size
+        spot = item.frame
 
         card = NSHostingView(rootView: Card(intro: intro, brief: mode == .peek))
         let cs = card.fittingSize
@@ -220,13 +221,16 @@ final class Act {
     }
 
     func enter() {
+        if item.fixedFrame == nil || mode == .nudge {
+            link = view.displayLink(target: self, selector: #selector(tick)); link!.add(to: .main, forMode: .common)
+        }
         switch mode {
         case .nudge:
-            guard !calm else { layer.isHidden = true; return }
+            guard !calm else { layer.isHidden = true; link?.invalidate(); link = nil; return }
             let f = tile.frame, w = view.convert(CGPoint.zero, to: nil), o = view.window?.frame.origin ?? .zero
             centre = CGPoint(x: f.midX + w.x + o.x, y: f.midY + w.y + o.y); width = f.width
             spirit = Spirit(art.puppet, from: from.map(local) ?? SIMD2(0, 0.4))
-            link = view.displayLink(target: self, selector: #selector(tick)); link!.add(to: .main, forMode: .common)
+            tile.isHidden = true    // 第一帧核对过位置再露面
             // 停稳后不再刷新，鼠标再动才醒
             moves = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in self?.link?.isPaused = false }
             return
@@ -255,16 +259,34 @@ final class Act {
 
     private func local(_ p: CGPoint) -> SIMD2<Float> { SIMD2(Float((p.x - centre.x) / width), Float((centre.y - p.y) / width)) }
 
+    /// Dock 滑动、放大或重排时图标会挪位置。挪得快就先让开，露出真图标；停下来再对准盖上。
+    private func follow() -> Bool {
+        let f = item.frame
+        let jump = max(abs(f.minX - spot.minX), abs(f.minY - spot.minY), abs(f.width - spot.width), abs(f.height - spot.height))
+        guard jump > 0 else { return true }
+        spot = f
+        let s = view.window?.frame.origin ?? .zero, o = Act.iconRect(f.offsetBy(dx: -s.x, dy: -s.y), W: view.bounds.width), k = o.width / width
+        centre = CGPoint(x: o.midX + s.x, y: o.midY + s.y)
+        layer.setAffineTransform(CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: (o.midX - home.x) + (home.x - layer.bounds.midX) * (1 - k), ty: (o.midY - home.y) + (home.y - layer.bounds.midY) * (1 - k)))
+        return jump < 1.5
+    }
+
     @objc private func tick(_ l: CADisplayLink) {
-        guard let s = spirit else { return }
+        guard let s = spirit else {     // 探头和完整表演：原图标一挪就不再盖着它
+            if item.frame != spot { CATransaction.begin(); CATransaction.setDisableActions(true); tile.isHidden = true; CATransaction.commit() }
+            return
+        }
         let dt = Float(min(max(l.targetTimestamp - clock, 1/240), 1/30)); clock = l.targetTimestamp
         let p = leaving == nil ? local(pointer()) : nil
         s.step(dt / 2, pointer: p.map { (($0 + (seen ?? $0)) / 2) }); s.step(dt / 2, pointer: p); seen = p
         let rest = s.settled
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        tile.contents = s.image(); tile.isHidden = rest && s.neutral
+        let placed = follow()
+        if !rest || tile.contents == nil { tile.contents = s.image() }
+        tile.isHidden = !placed || (rest && s.neutral)
         CATransaction.commit()
-        if let e = leaving { if rest || e < Date() || item.frame != spot { finish() } } else if rest { l.isPaused = true }
+        // 还盖着的时候（眼睛正看着鼠标）不能睡，否则 Dock 滑走时会落在原地
+        if let e = leaving { if rest || e < Date() || !placed { finish() } } else if rest && s.neutral { l.isPaused = true }
     }
 
     private func finish() {
@@ -277,9 +299,10 @@ final class Act {
     func exit(now: Bool = false, done: @escaping () -> Void) {
         if mode == .nudge {
             self.done = done
-            if now || link == nil { finish() } else if leaving == nil { leaving = Date() + 0.3; spot = item.frame; link!.isPaused = false }
+            if now || link == nil { finish() } else if leaving == nil { leaving = Date() + 0.3; link!.isPaused = false }
             return
         }
+        let done = { [self] in link?.invalidate(); link = nil; done() }
         if mode == .peek {      // 缩回牌子后面，再收牌子
             let t = 0.2
             let a = CABasicAnimation(keyPath: "position.y"); a.byValue = -Motion.peekDrop; a.duration = t * 0.7
