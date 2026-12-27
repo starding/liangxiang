@@ -12,6 +12,10 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var aiming: AXUIElement?    // 正准备打招呼的图标
     var lastMove = Date.distantPast, lastPoint = CGPoint.zero
     var awake: NSObjectProtocol?
+    var played: [String: Date] = [:]    // 每个应用上次完整表演的时间
+    /// 停多久才完整表演、演过后歇多久（秒），可以用 defaults write 调
+    var dwell: Double { UserDefaults.standard.object(forKey: "dwell") as? Double ?? 1 }
+    var rest: Double { UserDefaults.standard.object(forKey: "rest") as? Double ?? 600 }
     var lastSpot = CGPoint.zero    // 上一次核对时的指针位置
     let home = HomeState()
     var window: NSWindow?
@@ -47,7 +51,6 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Dock hover")   // 没有窗口时系统会放慢计时器
         Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.checkPointer() }
-        Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in if let d = self?.dock { News.settle(d.badges()) } }
         NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] e in
             if e.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .option { self?.optionPressed() }
         }
@@ -84,15 +87,15 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// 平时原位动一下；有新情况探头说一句；按住 ⌥ 才完整表演
+    /// 停下来原位动一下；继续停满 dwell 秒，跳出来完整表演；按 ⌥ 随时可以看
     func hover(_ item: DockItem?) {
+        if let item, let g = greeted, CFEqual(g, item.element) { return }    // 这次停留已经打过招呼，别打断正在数的时间
         pending?.cancel()
         guard enabled, let item, !item.subrole.contains("Separator"), !item.title.isEmpty else {
             greeted = nil; aiming = nil
             if !demoing { stage.hide() }
             return
         }
-        if let g = greeted, CFEqual(g, item.element) { return }    // 这次停留已经打过招呼
         if let c = stage.current, !CFEqual(c.element, item.element) { stage.hide() }
         if let p = muted { if item.frame.contains(p) { return }; muted = nil }
         aiming = item.element; lastSpot = CGPoint(x: -9999, y: 0)
@@ -123,21 +126,43 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard self.enabled, let s = self.dock.selected(), CFEqual(s.element, item.element), self.muted == nil else { return }
                 if let g = self.greeted, CFEqual(g, item.element) { return }
                 self.greeted = item.element
-                let id = item.url.flatMap { Bundle(url: $0)?.bundleIdentifier }
-                let news = id.flatMap { News.take($0, intro.mood) }
-                if full { self.stage.show(s, intro: intro) }
-                else if let news { self.stage.show(s, mode: .peek, intro: Intro(name: intro.name, line: "", status: news.text, tone: news.tone, mood: intro.mood)) }
-                else { self.stage.show(s, mode: .nudge, intro: intro, from: from) }
+                if full { self.perform(s, intro) } else {
+                    self.stage.show(s, mode: .nudge, intro: intro, from: from)
+                    self.linger(s, intro, at: NSEvent.mouseLocation, since: Date(), frame: s.frame)
+                }
             }
         }
     }
+
+    /// 停够了才完整表演。鼠标在图标上来回逗它时重新计时；同一个应用演过后歇一阵
+    private func linger(_ item: DockItem, _ intro: Intro, at spot: CGPoint, since: Date, frame: CGRect) {
+        if let last = played[key(item)], -last.timeIntervalSinceNow < rest { return }
+        guard stage.canNudge(item) else { return }      // 说不准它长什么样，不主动演
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, self.enabled, self.muted == nil, self.stage.mode != .full, NSEvent.pressedMouseButtons == 0,
+                  let g = self.greeted, CFEqual(g, item.element) else { return }
+            let p = NSEvent.mouseLocation, f = item.frame
+            guard f.contains(p) else { return }
+            if hypot(p.x - spot.x, p.y - spot.y) > 4 { self.linger(item, intro, at: p, since: Date(), frame: f) }
+            else if -since.timeIntervalSinceNow < self.dwell || f != frame { self.linger(item, intro, at: spot, since: since, frame: f) }
+            else { self.perform(item, intro) }
+        }
+        pending = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: w)
+    }
+
+    private func perform(_ item: DockItem, _ intro: Intro? = nil) {
+        played[key(item)] = Date()
+        stage.show(item, intro: intro)
+    }
+    private func key(_ item: DockItem) -> String { item.url?.path ?? item.title }
 
     /// 已经停在图标上时再按 ⌥，也能看完整表演
     func optionPressed() {
         guard enabled, muted == nil, stage.mode != .full, let s = dock.selected(), s.frame.contains(NSEvent.mouseLocation),
               !s.subrole.contains("Separator"), !s.title.isEmpty else { return }
         pending?.cancel(); greeted = s.element
-        stage.show(s)
+        perform(s)
     }
 
     /// Dock 的通知会漏发，也会在它重启后断掉，所以用指针位置兜底：离开了就收场，停在图标上却没动静就补一次
@@ -209,7 +234,7 @@ if args.count >= 4, args[1] == "--play" {   // 不动指针，依次播放并只
     let kids = (Dock.value(root, "AXChildren") as! [AXUIElement]).flatMap { Dock.value($0, "AXChildren") as? [AXUIElement] ?? [] }
     app.setActivationPolicy(.accessory)
     var t = 0.3
-    // 应用名后可加 :sleep :alert :busy 指定状态，:nudge :peek 指定档位
+    // 应用名后可加 :sleep :alert :busy 指定状态，:nudge 看平时的小动作
     for (i, arg) in args[3...].enumerated() {
         let w = arg.split(separator: ":").map(String.init), name = w[0]
         let mood: Mood? = w.count < 2 ? nil : w[1] == "sleep" ? Mood(asleep: true, dusty: true) : w[1] == "alert" ? Mood(alerts: 4) : w[1] == "busy" ? Mood(load: 1.2) : Mood()
@@ -221,12 +246,11 @@ if args.count >= 4, args[1] == "--play" {   // 不动指针，依次播放并只
             p.arguments = ["-x", "-o", "-l\(stage.windowNumber)", "\(args[2])/\(n).png"]; try? p.run()
         }
         _ = stage.sculpture(for: it)
-        if w.count > 1, w[1] == "nudge" || w[1] == "peek" {
-            let nudge = w[1] == "nudge"
+        if w.count > 1, w[1] == "nudge" {
             // 假的鼠标：从左边进来停住，0.7 秒后往右划
             let b = CACurrentMediaTime() + t, fake = { () -> CGPoint in let d = CACurrentMediaTime() - b; return CGPoint(x: f.midX - 4 + 18 * min(max(d - 0.7, 0) / 0.2, 1), y: f.midY) }
-            at(t) { stage.show(it, mode: nudge ? .nudge : .peek, intro: Intro(name: name, line: "", status: "3 条待处理", tone: .alert), from: CGPoint(x: f.minX, y: f.midY), pointer: fake) }
-            for (k, d) in (nudge ? [0.08, 0.2, 0.32, 0.6, 0.8, 0.95, 1.4] : [0.08, 0.2, 0.4, 0.8, 1.5, 1.7]).enumerated() { at(t + d) { snap("p\(i)-\(k)") } }
+            at(t) { stage.show(it, mode: .nudge, from: CGPoint(x: f.minX, y: f.midY), pointer: fake) }
+            for (k, d) in [0.08, 0.2, 0.32, 0.6, 0.8, 0.95, 1.4].enumerated() { at(t + d) { snap("p\(i)-\(k)") } }
             at(t + 1.6) { stage.hide() }
             t += 2.1; continue
         }

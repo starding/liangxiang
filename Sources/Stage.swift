@@ -3,19 +3,8 @@ import SwiftUI
 
 struct Card: View {
     let intro: Intro
-    var brief = false      // 探头时只有一行
     @Environment(\.colorScheme) var scheme
-    var body: some View { if brief { line } else { full } }
-    var line: some View {
-        HStack(spacing: 7) {
-            Text(intro.name).font(.system(size: 13, weight: .semibold))
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(intro.status ?? "").font(.system(size: 13)).monospacedDigit().foregroundStyle(.secondary)
-        }
-        .fixedSize().padding(.horizontal, 14).frame(height: 36)
-        .background(Capsule(style: .continuous).fill(scheme == .dark ? Color(white: 0.15) : .white))
-    }
-    var full: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(intro.name).font(.system(size: 15, weight: .semibold))
             if !intro.line.isEmpty { Text(intro.line).font(.system(size: 13)).lineSpacing(2).fixedSize(horizontal: false, vertical: true) }
@@ -51,8 +40,8 @@ final class StagePanel: NSPanel {
     override var canBecomeKey: Bool { false }
 }
 
-/// 三档动作：原位动一下、探头说一句、完整表演
-enum Mode { case nudge, peek, full }
+/// 两档动作：原位动一下、完整表演
+enum Mode { case nudge, full }
 
 /// 一个图标的一次出场。
 final class Act {
@@ -85,13 +74,13 @@ final class Act {
         homeScale = icon.width / Act.size
         spot = item.frame
 
-        card = NSHostingView(rootView: Card(intro: intro, brief: mode == .peek))
+        card = NSHostingView(rootView: Card(intro: intro))
         let cs = card.fittingSize
         var c: CGPoint
         switch Act.edge(f, W: W) {
         case .left: c = CGPoint(x: f.maxX + 8, y: f.midY - cs.height/2)
         case .right: c = CGPoint(x: f.minX - 8 - cs.width, y: f.midY - cs.height/2)
-        case .bottom: c = CGPoint(x: f.midX - cs.width/2, y: f.maxY + (mode == .peek ? 2 : 4))
+        case .bottom: c = CGPoint(x: f.midX - cs.width/2, y: f.maxY + 4)
         }
         c.x = min(max(c.x, 10), W - cs.width - 10)
         c.y = min(max(c.y, 10), H - cs.height - Act.size - 20)
@@ -99,7 +88,6 @@ final class Act {
         let px = Act.edge(f, W: W) == .bottom ? min(max(home.x, c.x + 40), c.x + cs.width - 40) : c.x + cs.width/2
         switch mode {
         case .nudge: peak = home
-        case .peek: peak = CGPoint(x: min(max(home.x, c.x + 30), c.x + cs.width - 30), y: c.y + cs.height + Act.size * Motion.peekSize * 0.13)
         case .full: peak = CGPoint(x: px, y: c.y + cs.height + Act.size * (0.5 - art.foot) - 2)
         }
         floor = c.y + cs.height; span = c.x...(c.x + cs.width)
@@ -130,7 +118,7 @@ final class Act {
         card.layer!.shadowColor = .black; card.layer!.shadowOpacity = 0.28; card.layer!.shadowRadius = 14; card.layer!.shadowOffset = CGSize(width: 0, height: -5)
 
         // 出场的图形要在卡片前面
-        actor.zPosition = 500; layer.zPosition = mode == .peek ? -1 : 10   // 探头时躲在牌子后面
+        actor.zPosition = 500; layer.zPosition = 10
         shade.type = .radial
         shade.colors = [NSColor.black.withAlphaComponent(0.34).cgColor, NSColor.clear.cgColor]
         shade.startPoint = CGPoint(x: 0.5, y: 0.5); shade.endPoint = CGPoint(x: 1, y: 1)
@@ -156,11 +144,7 @@ final class Act {
         } else { extrude(body, art.front, art.side, 14) }
         props.layer.frame = view.bounds; props.layer.zPosition = 400
         layer.addSublayer(props.layer)
-        if mode == .peek {      // 只露出牌子上沿以上的部分，进出时不会从下面漏出来
-            let clip = CALayer(); clip.masksToBounds = true
-            clip.frame = CGRect(x: 0, y: c.y + cs.height/2, width: W, height: Act.size * 2); clip.bounds.origin = clip.frame.origin
-            layer.addSublayer(clip); clip.addSublayer(actor)
-        } else if mode == .full { layer.addSublayer(actor) }
+        if mode == .full { layer.addSublayer(actor) }
     }
 
     private func extrude(_ t: CATransformLayer, _ front: CGImage, _ side: CGImage, _ steps: Int) {
@@ -234,10 +218,6 @@ final class Act {
             // 停稳后不再刷新，鼠标再动才醒
             moves = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in self?.link?.isPaused = false }
             return
-        case .peek:
-            fade(card.layer!, 0, 1, 0.07)
-            if calm { actor.transform = CATransform3DMakeScale(Motion.peekSize, Motion.peekSize, 1) } else { play(Motion.peek, withCard: false, "in", motion.peek) }
-            return
         case .full: break
         }
         fade(card.layer!, 0, 1, 0.16, delay: calm ? 0 : 0.2)
@@ -272,7 +252,7 @@ final class Act {
     }
 
     @objc private func tick(_ l: CADisplayLink) {
-        guard let s = spirit else {     // 探头和完整表演：原图标一挪就不再盖着它
+        guard let s = spirit else {     // 完整表演：原图标一挪就不再盖着它
             if item.frame != spot { CATransaction.begin(); CATransaction.setDisableActions(true); tile.isHidden = true; CATransaction.commit() }
             return
         }
@@ -303,15 +283,6 @@ final class Act {
             return
         }
         let done = { [self] in link?.invalidate(); link = nil; done() }
-        if mode == .peek {      // 缩回牌子后面，再收牌子
-            let t = 0.2
-            let a = CABasicAnimation(keyPath: "position.y"); a.byValue = -Motion.peekDrop; a.duration = t * 0.7
-            a.timingFunction = CAMediaTimingFunction(name: .easeIn); a.fillMode = .forwards; a.isRemovedOnCompletion = false
-            if !calm { actor.add(a, forKey: "down") }
-            fade(card.layer!, 1, 0, t * 0.5, delay: t * 0.5); fade(actor, 1, 0, 0.02, delay: t * 0.7)
-            DispatchQueue.main.asyncAfter(deadline: .now() + t) { [self] in layer.removeFromSuperlayer(); card.removeFromSuperview(); done() }
-            return
-        }
         fade(card.layer!, card.layer!.presentation()?.opacity ?? 1, 0, 0.13)
         shade.isHidden = true
         fade(props.layer, 1, 0, 0.12)

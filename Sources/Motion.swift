@@ -46,20 +46,10 @@ struct Motion {
 
     static let crouch = 0.13, flight = 0.56
     static let land = crouch + flight
-    static let peek = 1.1, entry = 3.5, act = 0.84, fold = 2.85, loop = 6.4, leave = 0.4
+    static let entry = 3.5, act = 0.84, fold = 2.85, loop = 6.4, leave = 0.4
 
     static func ease(_ t: Double, _ a: Double, _ b: Double) -> CGFloat { let u = min(max((t-a)/(b-a), 0), 1); return CGFloat(u*u*(3-2*u)) }
     static func ring(_ t: Double, _ speed: Double, _ decay: Double) -> CGFloat { t < 0 ? 0 : CGFloat(exp(-decay*t) * sin(speed*t)) }
-
-    /// 有新情况：从牌子后面冒出半个身子，左右看一眼就停住
-    func peek(_ t: Double) -> Pose {
-        var p = Pose(); p.size = Motion.peekSize
-        p.y = -Motion.peekDrop * CGFloat(exp(-9 * t) * cos(9 * t)) * (1 - Motion.ease(t, 0.7, 0.9))
-        p.turn = side * 0.5 * (Motion.ease(t, 0.3, 0.5) - Motion.ease(t, 0.85, Motion.peek))
-        p.lean = -side * 0.12 * (Motion.ease(t, 0.15, 0.45))
-        return p
-    }
-    static let peekSize: CGFloat = 0.5, peekDrop: CGFloat = 46
 
     /// 出场：下蹲蓄力 → 按重力跃起 → 转身 → 落在卡片上 → 余震
     func enter(_ t: Double) -> Pose {

@@ -18,41 +18,6 @@ struct Mood {
     var load: Double = 0    // 占用的 CPU，1 = 一个核心跑满
 }
 
-/// 值得探头说一句的新情况。同一件事只说一次。
-enum News {
-    private static let store = UserDefaults.standard
-    private static func get(_ k: String, _ id: String) -> Double { (store.dictionary(forKey: k)?[id] as? Double) ?? 0 }
-    private static func set(_ k: String, _ id: String, _ v: Double) {
-        var d = store.dictionary(forKey: k) ?? [:]; d[id] = v; store.set(d, forKey: k)
-    }
-
-    static func take(_ id: String, _ m: Mood) -> (text: String, tone: Intro.Tone)? {
-        let now = Date().timeIntervalSince1970
-        if m.alerts > 0, Double(m.alerts) > get("seenAlerts", id) {
-            set("seenAlerts", id, Double(m.alerts))
-            return (T("\(m.alerts) 条待处理", "\(m.alerts) waiting"), .alert)
-        }
-        if m.load >= 1, now - get("saidBusy", id) > 4 * 3600 {     // 占满一个核心以上；四小时内不重复
-            set("saidBusy", id, now)
-            return ("CPU \(Int(m.load * 100))%", .alert)
-        }
-        if m.dusty {
-            let opened = floor(now / 86400) - Double(m.days)       // 上次打开的那天，误差一天内算同一次
-            if abs(opened - get("saidDusty", id)) > 1 {
-                set("saidDusty", id, opened)
-                return (T("\(m.days / 7) 周没见了", "\(m.days / 7) weeks, long time no see"), .idle)
-            }
-        }
-        return nil
-    }
-    /// 消息读掉后把记录降下来，之后再来新的才会重新提醒
-    static func settle(_ counts: [String: Int]) {
-        var d = store.dictionary(forKey: "seenAlerts") ?? [:], changed = false
-        for (id, v) in d { if let old = v as? Double, let n = counts[id], Double(n) < old { d[id] = Double(n); changed = true } }
-        if changed { store.set(d, forKey: "seenAlerts") }
-    }
-}
-
 enum Intros {
     static let userFile = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/Liangxiang/\(Language.file).json")

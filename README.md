@@ -2,7 +2,7 @@
 
 English · [中文](README.zh-CN.md)
 
-Bring your macOS Dock icons to life. They stir in place when you hover, peek out when there is news, and put on a full 3D show when you hold ⌥.
+Bring your macOS Dock icons to life. They stir in place when you pause on them, and put on a full 3D show if you stay for a second.
 
 *Liangxiang* (亮相) is the moment in Chinese opera when a performer strikes a pose for the audience.
 
@@ -10,21 +10,28 @@ Bring your macOS Dock icons to life. They stir in place when you hover, peek out
 
 [Full video](media/demo.en.mp4). It was recorded with the app's own animation code in a mock Dock, using sample status data.
 
-## Three levels
+## Stay longer, see more
 
-| When | What it does |
+| Pointer | Icon |
 |---|---|
-| Normal hover | The glyph moves inside its icon for about half a second, with no card |
-| Something is new | It peeks out from behind a one-line sign, once per event |
-| Hover with ⌥ held | It jumps out for the full show |
+| Passes over | Stays still |
+| Pauses | The glyph moves inside its icon, with no card |
+| Rests for 1 second | It jumps out, performs and introduces itself, at most once every 10 minutes per app |
+| Press ⌥ | The full show, any time |
+| Clicks or leaves | The show ends |
 
 The everyday move comes from the icon's shape, with nothing to configure per app: paired dots blink, two-tone seams flap like wings, bars on a shared baseline grow, symmetric shapes turn, and lopsided ones wag their tails.
 
 The pointer drives it. The picture leans the way you came in, moves more the faster you go, and rests when you rest. Slide across an icon to flick a wheel, raise the bars under the pointer, or make a pair of eyes follow you.
 
-News means more items waiting, CPU use above one full core (at most once every four hours), or an app you have not opened for two weeks.
+Both times are adjustable, in seconds:
 
-Apps with their own Dock tile plug-in can swap their icon. Liangxiang looks up the current one in the app's own settings, and stays still on a normal hover if it cannot tell.
+```bash
+defaults write local.liangxiang dwell -float 1.5
+defaults write local.liangxiang rest -float 1800
+```
+
+Apps with their own Dock tile plug-in can swap their icon. Liangxiang looks up the current one in the app's own settings, and performs only on ⌥ if it cannot tell.
 
 ## What the full show means
 
@@ -86,7 +93,7 @@ Put these files in `~/Library/Application Support/Liangxiang/`. Changes apply on
 - `Sculptor.swift` finds the background plate from the icon's edge inward, cuts out the glyph, fills in the plate, and splits the glyph into connected parts. Icons that cannot be separated come out whole.
 - `Instinct.swift` reads color regions, seams, symmetry and balance to pick the everyday move, and draws a frame for any pose.
 - `Spirit.swift` is the everyday physics: springs, friction and detents pushed by the pointer. It stops refreshing once everything is still.
-- `Motion.swift` defines the peek and full-show moves, each as a function from time to pose, with anticipation, gravity, squash and stretch, and landing aftershocks. These are sampled into Core Animation keyframes.
+- `Motion.swift` defines the full show as a function from time to pose, with anticipation, gravity, squash and stretch, and landing aftershocks, sampled into Core Animation keyframes.
 - `Dock.swift` watches the Dock's selected item through the Accessibility API.
 
 ## License
