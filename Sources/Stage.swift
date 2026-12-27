@@ -87,10 +87,16 @@ final class Act {
 
         view.layer!.addSublayer(layer)
         layer.frame = view.bounds
-        if let e = art.emptyTile, (item.badge ?? "").isEmpty {
-            tile.contents = e; tile.frame = icon; tile.contentsGravity = .resize; tile.minificationFilter = .trilinear
-            layer.addSublayer(tile)
+        // 图形出去后盖住 Dock 里的原图标，避免同时看到两个
+        tile.contents = art.emptyTile; tile.frame = icon; tile.contentsGravity = .resize; tile.minificationFilter = .trilinear
+        if let b = item.badge, !b.isEmpty {     // 给右上角的角标留个口子
+            let u = icon.width / 39, r = 8.5 * u, w = 2*r + CGFloat(b.count - 1) * 6 * u
+            let hole = CGRect(x: icon.width/2 + 11.5*u + r - w, y: icon.height/2 + 10.5*u - r, width: w, height: 2*r)
+            let path = CGMutablePath(); path.addRect(tile.bounds)
+            path.addPath(CGPath(roundedRect: hole.intersection(tile.bounds.insetBy(dx: -20, dy: -20)), cornerWidth: r, cornerHeight: r, transform: nil))
+            let m = CAShapeLayer(); m.path = path; m.fillRule = .evenOdd; tile.mask = m
         }
+        layer.addSublayer(tile)
         view.addSubview(card)
         card.wantsLayer = true
         card.layer!.masksToBounds = false
@@ -141,14 +147,10 @@ final class Act {
         guard f.midY > 90 else { return .bottom }
         return f.midX < W/2 ? .left : .right
     }
-    /// Dock 项的区域包含圆点与留白，图标是其中的正方形
+    /// Dock 项的区域四周有留白，图标在正中，比短边略小（实测：区域 41×53 时图标为 39）
     static func iconRect(_ f: CGRect, W: CGFloat) -> CGRect {
-        let s = min(f.width, f.height)
-        switch edge(f, W: W) {
-        case .bottom: return CGRect(x: f.minX, y: f.maxY - s, width: s, height: s)
-        case .left: return CGRect(x: f.maxX - s, y: f.minY, width: s, height: s)
-        case .right: return CGRect(x: f.minX, y: f.minY, width: s, height: s)
-        }
+        let s = min(f.width, f.height) * 39 / 41
+        return CGRect(x: f.midX - s/2, y: f.midY - s/2, width: s, height: s)
     }
 
     /// 把姿态函数采样成一组关键帧

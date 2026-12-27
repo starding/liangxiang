@@ -140,8 +140,8 @@ if args.count >= 4, args[1] == "--sheet" {   // 抠图检查表：原图 / 图�
     for (i, a) in apps.enumerated() {
         let img = NSWorkspace.shared.icon(forFile: a), r = Sculptor.sculpt(img)
         let top = rows*s*3 - (i/cols)*s*3
-        for (k, im) in [Sculptor.cgImage(Sculptor.bitmap(img)), r.front, r.emptyTile].enumerated() where im != nil {
-            ctx.draw(im!, in: CGRect(x: (i%cols)*s+5, y: top - (k+1)*s + 5, width: s-10, height: s-10))
+        for (k, im) in [Sculptor.cgImage(Sculptor.bitmap(img)), r.front, r.emptyTile].enumerated() {
+            ctx.draw(im, in: CGRect(x: (i%cols)*s+5, y: top - (k+1)*s + 5, width: s-10, height: s-10))
         }
     }
     savePNG(ctx.makeImage()!, args[2]); exit(0)

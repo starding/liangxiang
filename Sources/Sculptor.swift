@@ -10,7 +10,7 @@ struct Part {
 struct Sculpture {
     let front: CGImage      // 图形，带一圈底板颜色的描边，放在任何壁纸上都看得清
     let side: CGImage       // 侧面，用来叠出厚度
-    let emptyTile: CGImage? // 挖掉图形后的底板；nil 表示整块出场
+    let emptyTile: CGImage  // 挖掉图形后的底板；整块出场时是一块同形状的灰底
     let foot: CGFloat       // 图形最低处离图片底边的比例，用来让它踩在卡片上
     var parts: [Part] = []  // 只有一块时为空
     var accent = NSColor.systemGray
@@ -143,7 +143,9 @@ enum Sculptor {
         var side = [UInt8](repeating: 0, count: px.count)
         for i in 0..<n*n { let a = Float(px[i*4+3]) / 255; if a > 0.6 {
             write(&side, i, RGB(Float(px[i*4]), Float(px[i*4+1]), Float(px[i*4+2])) / 255 * 0.62, 1) } }
-        var out = Sculpture(front: small(cgImage(px)), side: small(cgImage(side)), emptyTile: nil, foot: foot(px))
+        var gone = [UInt8](repeating: 0, count: px.count)
+        for i in 0..<n*n { let a = Float(px[i*4+3]) / 255; if a > 0.6 { write(&gone, i, RGB(repeating: 0.5), smooth(a, 0.6, 1)) } }
+        var out = Sculpture(front: small(cgImage(px)), side: small(cgImage(side)), emptyTile: small(cgImage(gone)), foot: foot(px))
         var c = [RGB](repeating: .zero, count: n*n), m = [Bool](repeating: false, count: n*n)
         for i in 0..<n*n where px[i*4+3] > 240 { c[i] = RGB(Float(px[i*4]), Float(px[i*4+1]), Float(px[i*4+2])) / 255; m[i] = true }
         out.accent = accent(c, m)
