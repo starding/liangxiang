@@ -246,7 +246,8 @@ if args.count >= 4, args[1] == "--moves" {   // 检查表：鼠标从左边进�
     let ctx = CGContext(data: nil, width: cols * w, height: rows * s, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     ctx.setFillColor(CGColor(red: 0.45, green: 0.6, blue: 0.75, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: cols * w, height: rows * s))
     for (i, a) in apps.enumerated() {
-        let t = Date(), r = Sculptor.sculpt(NSWorkspace.shared.icon(forFile: a)), made = -t.timeIntervalSinceNow * 1000
+        let t = Date(), it = DockItem(element: AXUIElementCreateSystemWide(), title: "", subrole: "", url: URL(fileURLWithPath: a), badge: nil),
+            look = Look.source(it), r = Sculptor.sculpt(Look.image(it, look)), made = -t.timeIntervalSinceNow * 1000
         let sp = Spirit(r.puppet, from: SIMD2(-0.4, 0.1)); var draw = 0.0, still = 0
         for f in 1...400 {
             let x = Float(f < 54 ? -0.1 : min(0.4, -0.1 + Float(f - 54) * 0.04))
@@ -256,7 +257,7 @@ if args.count >= 4, args[1] == "--moves" {   // 检查表：鼠标从左边进�
             let u = Date(), img = sp.image(); draw = max(draw, -u.timeIntervalSinceNow * 1000)
             if let k { ctx.draw(img, in: CGRect(x: (i % cols) * w + k * s, y: (rows - 1 - i / cols) * s, width: s, height: s)) }
         }
-        print(i, URL(fileURLWithPath: a).lastPathComponent, r.move.rawValue, Int(made), "ms", String(format: "最慢一帧 %.1f ms，停稳 %.1f s", draw, Double(still) / 60))
+        print(i, URL(fileURLWithPath: a).lastPathComponent, r.move.rawValue, look == .standard ? "" : "\(look)", Int(made), "ms", String(format: "最慢一帧 %.1f ms，停稳 %.1f s", draw, Double(still) / 60))
     }
     savePNG(ctx.makeImage()!, args[2]); exit(0)
 }

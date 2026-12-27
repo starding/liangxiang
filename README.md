@@ -24,7 +24,7 @@ The pointer drives it. The picture leans the way you came in, moves more the fas
 
 News means more items waiting, CPU use above one full core (at most once every four hours), or an app you have not opened for two weeks.
 
-Third-party apps with their own Dock tile plug-in, such as Ghostty, stay still on a normal hover because their current icon cannot be read.
+Apps with their own Dock tile plug-in can swap their icon. Liangxiang looks up the current one in the app's own settings, and stays still on a normal hover if it cannot tell.
 
 ## What the full show means
 

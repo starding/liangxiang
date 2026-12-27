@@ -344,20 +344,19 @@ final class Stage {
 
     func sculpture(for item: DockItem) -> Sculpture {
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let key = (item.url?.path ?? item.title) + (dark ? "#d" : "#l")
+        let look = Look.source(item)
+        var key = (item.url?.path ?? item.title) + (dark ? "#d" : "#l")
+        if case .file(let u) = look { key += u.lastPathComponent }      // 应用换了图标就重新拆
         if let s = cache[key] { return s }
-        let img = item.subrole == "AXTrashDockItem" ? NSImage(named: NSImage.trashFullName)! : NSWorkspace.shared.icon(forFile: item.url?.path ?? "/")
+        let img = Look.image(item, look)
         let s = Sculptor.sculpt(img, keepWhole: Stage.keepWhole.contains(item.url?.lastPathComponent ?? ""))
         cache[key] = s
         return s
     }
     func clearCache() { cache = [:] }
 
-    /// 会自己换 Dock 图标的第三方应用，拿不到它当前的样子，原位盖上去会换脸，所以平时不动
-    func canNudge(_ item: DockItem) -> Bool {
-        guard let u = item.url, let b = Bundle(url: u) else { return true }
-        return b.infoDictionary?["NSDockTilePlugIn"] == nil || u.path.hasPrefix("/System/")
-    }
+    /// 说不准它现在长什么样时，原位盖上去会换脸，所以平时不动
+    func canNudge(_ item: DockItem) -> Bool { Look.source(item) != .unknown }
     var mode: Mode? { act?.mode }
 
     func show(_ item: DockItem, mode: Mode = .full, intro given: Intro? = nil, mood: Mood? = nil, from: CGPoint? = nil, pointer: @escaping () -> CGPoint = { NSEvent.mouseLocation }) {
