@@ -1,15 +1,13 @@
 import AppKit
 import simd
 
-/// 看形状决定怎么动。不认识任何具体应用，只认几何特征：
+/// 看形状决定怎么动。不认识任何具体应用，只认几何特征；动多少由鼠标决定（见 Spirit）。
 /// 齐底的柱子会长、成对的小点会眨、转得回来的会转、拼色的接缝会扇、左右对称的会振翅、剩下的甩尾巴。
 enum Instinct: String {
     case grow, blink, spin, roll, burst, flap, relay, flutter, wag, bulge
-
-    static let duration = 0.62, frames = 37
 }
 
-/// 在 128 像素的小图上分析并预先画好每一帧；Dock 图标在屏幕上只有 80 像素左右。
+/// 在 128 像素的小图上分析形状，再按当时的姿势画出一帧；Dock 图标在屏幕上只有 80 像素左右。
 struct Puppet {
     typealias RGB = SIMD3<Float>
     typealias V = SIMD2<Float>
@@ -27,8 +25,10 @@ struct Puppet {
     var col: [RGB], ink: [Float], base: [RGB], tile: [Float]   // 颜色、图形不透明度、空底板、图标外形
     let whole: Bool
     var move = Instinct.wag
-    private var blobs: [Blob] = [], comps: [Blob] = []
-    private var pivot = V(Float(m)/2, Float(m)/2), turns = 1, eyes: [Blob] = [], wings: [(Blob, V, V)] = [], bodyIdx = 0
+    private var blobs: [Blob] = []
+    private(set) var comps: [Blob] = []
+    private(set) var pivot = V(Float(m)/2, Float(m)/2), turns = 1, eyes: [Blob] = [], wings: [(Blob, V, V)] = []
+    private var top: Float = 0, foot = Float(m), ground: [RGB] = [], body: [Float] = [], rest: [Float] = [], parts: [[Float]] = []
     private var tail = (from: V.zero, axis: V(1, 0), len: Float(1), wavy: false)
 
     /// 输入 512 像素的数据；ink 为 nil 表示图形和底板分不开
@@ -49,6 +49,8 @@ struct Puppet {
             else { ink[i] = g / q; col[i] = g > 0.01 ? gc / g : own; base[i] = g > 0.01 ? b / q : own }
         } }
         read()
+        if !whole { liftShadow() }
+        prepare()
     }
 
     // MARK: 看
@@ -181,68 +183,112 @@ struct Puppet {
         return o
     }
 
-    func render() -> [CGImage] {
-        let m = Float(Puppet.m), N = Instinct.frames - 1
-        // 静止的部分
-        var ground = base
+    /// 图形投在底板上的淡影要跟着图形走，否则图形一动原地会留一圈
+    private mutating func liftShadow() {
+        let near = 11
+        var gap = ink.map { $0 > 0.3 ? 0 : 99 }, q = gap.indices.filter { gap[$0] == 0 }, h = 0
+        while h < q.count { let i = q[h]; h += 1; for j in Puppet.near(i) where gap[j] > gap[i] + 1 { gap[j] = gap[i] + 1; q.append(j) } }
+        let zone = q.filter { gap[$0] <= near && tile[$0] > 0.98 }
+        // 从外圈干净的底板往里填，再抹匀
+        var clean = base, done = gap.map { $0 > near }
+        for i in 0..<Puppet.M where tile[i] <= 0.98 { done[i] = false }
+        for i in zone.reversed() { var c = RGB.zero, n: Float = 0; for j in Puppet.near(i) where done[j] { c += clean[j]; n += 1 }; if n > 0 { clean[i] = c / n; done[i] = true } }
+        for _ in 0..<24 { for i in zone where done[i] { var c = RGB.zero, n: Float = 0; for j in Puppet.near(i) where done[j] { c += clean[j]; n += 1 }; if n > 0 { clean[i] = c / n } } }
+        for i in zone where done[i] && ink[i] >= 0.02 { base[i] = clean[i] }     // 图形底下的底板原来是照着影子补的，偏灰
+        for i in zone where done[i] {
+            let l = clean[i].sum(), d = l - base[i].sum()
+            guard l > 0.6, d > 0, d < 0.75, ink[i] < 0.02 else { continue }
+            let s = min(d / l * 1.6, 0.6)
+            guard s > 0.004 else { continue }
+            col[i] = simd_clamp((base[i] - clean[i] * (1 - s)) / s, .zero, RGB(repeating: 1)); ink[i] = s; base[i] = clean[i]
+        }
+    }
+
+    /// 分好哪些像素各自动、哪些不动，之后每一帧直接用
+    private mutating func prepare() {
+        ground = base
+        let seen = (0..<Puppet.M).filter { ink[$0] > 0.5 }
+        top = Float((seen.first ?? 0) / Puppet.m); foot = Float((seen.last ?? Puppet.M - 1) / Puppet.m)
         if move == .blink {     // 先把眼睛抹成周围的颜色
             for i in 0..<Puppet.M { ground[i] = base[i] * (1 - ink[i]) + col[i] * ink[i] }
-            let full = ground
             for e in eyes {
-                let own = Set(e.px); var ring = RGB.zero, w: Float = 0
-                let x0 = max(0, Int(e.lo.x) - 5), x1 = min(Puppet.m-1, Int(e.hi.x) + 5), y0 = max(0, Int(e.lo.y) - 5), y1 = min(Puppet.m-1, Int(e.hi.y) + 5)
-                var gap = [Int: Int]()
-                for y in y0...y1 { for x in x0...x1 { let j = y*Puppet.m+x
-                    var g = 9; for i in own { g = min(g, max(abs(i % Puppet.m - x), abs(i / Puppet.m - y))) }
-                    gap[j] = g; if g == 4 { ring += full[j]; w += 1 } } }
-                for (j, g) in gap where g <= 2 { ground[j] = ring / max(w, 1) }
+                let r = 5, x0 = max(0, Int(e.lo.x) - r), x1 = min(Puppet.m-1, Int(e.hi.x) + r), y0 = max(0, Int(e.lo.y) - r), y1 = min(Puppet.m-1, Int(e.hi.y) + r)
+                var gap = [Int](repeating: 9, count: Puppet.M)
+                for i in e.px { let x = i % Puppet.m, y = i / Puppet.m
+                    for yy in max(0, y-r)...min(Puppet.m-1, y+r) { for xx in max(0, x-r)...min(Puppet.m-1, x+r) { let j = yy*Puppet.m+xx; gap[j] = min(gap[j], max(abs(xx-x), abs(yy-y))) } } }
+                // 由外向内填，眼睛两侧深浅不同时不会露出一块补丁
+                var hole = [Int](); for y in y0...y1 { for x in x0...x1 where gap[y*Puppet.m+x] <= 3 { hole.append(y*Puppet.m+x) } }
+                var ring = RGB.zero, w: Float = 0
+                for y in y0...y1 { for x in x0...x1 where gap[y*Puppet.m+x] == 4 { ring += ground[y*Puppet.m+x]; w += 1 } }
+                for i in hole { ground[i] = ring / max(w, 1) }
+                for _ in 0..<60 { for i in hole { var c = RGB.zero, n: Float = 0; for j in Puppet.near(i) { c += ground[j]; n += 1 }; ground[i] = c / n } }
             }
         }
-        let body = wings.isEmpty ? [] : { () -> [Float] in var k = ink; let mine = Set(blobs.flatMap { b in wings.contains { $0.0.px[0] == b.px[0] } ? [] : b.px })
-            for (w, _, _) in wings { let halo = soft(w, grow: 3); for i in 0..<Puppet.M where halo[i] > 0 && !mine.contains(i) { k[i] = 0 } }
-            return k }()
-        let parts = move == .flap ? wings.map { soft($0.0, grow: 2) } : [.grow, .burst, .relay].contains(move) ? comps.map { soft($0, grow: 2) } : eyes.map { soft($0) }
+        if !wings.isEmpty {
+            body = ink; let mine = Set(blobs.flatMap { b in wings.contains { $0.0.px[0] == b.px[0] } ? [] : b.px })
+            for (w, _, _) in wings { let halo = soft(w, grow: 3); for i in 0..<Puppet.M where halo[i] > 0 && !mine.contains(i) { body[i] = 0 } }
+        }
+        switch move {
+        case .flap: parts = wings.map { soft($0.0, grow: 2) }
+        case .grow, .burst, .relay:
+            // 边缘像素归最近的零件，免得散开时带走邻居的碎屑
+            var own = [Int](repeating: -1, count: Puppet.M), gap = own, q = [Int](), h = 0
+            for (k, b) in comps.enumerated() { for i in b.px { own[i] = k; gap[i] = 0; q.append(i) } }
+            while h < q.count { let i = q[h]; h += 1; if gap[i] < 5 { for j in Puppet.near(i) where own[j] < 0 && ink[j] > 0 { own[j] = own[i]; gap[j] = gap[i] + 1; q.append(j) } } }
+            parts = comps.indices.map { k in (0..<Puppet.M).map { own[$0] == k ? ink[$0] : 0 } }
+            rest = ink; for p in parts { for i in 0..<Puppet.M where p[i] > 0 { rest[i] = 0 } }
+        case .blink: parts = eyes.map { soft($0) }
+        default: break
+        }
+    }
 
-        return (0...N).map { f in
-            let t = Float(f) / Float(N), hump = sin(.pi * t), ez = t*t*(3 - 2*t)
-            var ls = [Layer]()
-            switch move {
-            case .spin, .roll:
-                let a = -(move == .roll ? 1 : 1 / Float(turns)) * 2 * .pi * ez, c = cos(a), s = sin(a), o = pivot
-                ls = [Layer(ink: ink, from: { let d = $0 - o; return o + V(d.x*c - d.y*s, d.x*s + d.y*c) })]
-            case .burst:
-                for (p, b) in zip(parts, comps) { let d = (b.c - pivot) * 0.2 * hump; ls.append(Layer(ink: p, from: { $0 - d })) }
-            case .grow, .relay:
-                for (i, (p, b)) in zip(parts, comps).enumerated() {
-                    let u = min(max((t - 0.5 * Float(i) / Float(max(1, comps.count - 1))) / 0.5, 0), 1), h = sin(.pi * u)
-                    if move == .grow { let y = b.hi.y, k = 1 / (1 + 0.24 * h); ls.append(Layer(ink: p, from: { V($0.x, y + ($0.y - y) * k) })) }
-                    else { let up = m * 0.09 * h; ls.append(Layer(ink: p, from: { V($0.x, $0.y + up) })) }
+    /// 按姿势画一帧
+    func image(_ s: Spirit) -> CGImage {
+        let m = Float(Puppet.m), sway = s.sway.x * m, high = max(foot - top, 1)
+        // 图形像插在底板上的草：脚下几乎不动，越往上被带得越远
+        let bend: (V) -> V = { [foot] q in q - sway * (0.2 + 0.8 * min(max((foot - q.y) / high, 0), 1)) }
+        let beat = s.power * (0.5 - 0.5 * cos(s.phase))
+        var ls = [Layer]()
+        switch move {
+        case .spin, .roll:
+            let a = -s.angle.x.x, c = cos(a), n = sin(a), o = pivot, w = sway * 0.35
+            ls = [Layer(ink: ink, from: { let d = $0 - w - o; return o + V(d.x*c - d.y*n, d.x*n + d.y*c) })]
+        case .burst, .grow, .relay:
+            ls = [Layer(ink: rest, from: { $0 })]
+            for (i, (p, b)) in zip(parts, comps).enumerated() {
+                let x = s.lift[i].x.x
+                switch move {
+                case .burst: let d = (b.c - pivot) * 0.24 * x + sway * 0.4; ls.append(Layer(ink: p, from: { $0 - d }))
+                case .grow: let y = b.hi.y, k = 1 / max(0.4, 1 + 0.34 * x), w = sway; ls.append(Layer(ink: p, from: { let u = (y - $0.y) / high; return V($0.x - w.x * u, y + ($0.y - y) * k) }))
+                default: let d = V(sway.x * 0.4, -m * 0.12 * x); ls.append(Layer(ink: p, from: { $0 - d }))
                 }
-            case .blink:        // 眨两下，第二下快
-                func lid(_ a: Float, _ b: Float) -> Float { t > a && t < b ? sin(.pi * (t - a) / (b - a)) : 0 }
-                let k = 1 / max(0.08, 1 - 0.95 * max(lid(0.08, 0.46), lid(0.56, 0.86)))
-                for (p, e) in zip(parts, eyes) { let y = e.c.y; ls.append(Layer(ink: p, from: { V($0.x, y + ($0.y - y) * k) })) }
-            case .flap:         // 扇两下；翅膀往下压时身体往上抬
-                let beat = 0.5 - 0.5 * cos(4 * .pi * t), lift = m * 0.05 * beat
-                ls = [Layer(ink: body, from: { V($0.x, $0.y + lift) })]
-                for (p, (_, h, n)) in zip(parts, wings) {
-                    let k = 1 / (1 - 0.62 * beat)
-                    ls.append(Layer(ink: p, from: { let q = V($0.x, $0.y + lift), d = ((q - h) * n).sum(); return d > 0 ? q + n * (d * (k - 1)) : q }, shade: 1 - 0.14 * beat))
-                }
-            case .flutter:      // 以中线为轴，两边一起扇
-                let beat = 0.5 - 0.5 * cos(4 * .pi * t), k = 1 / (1 - 0.42 * beat), o = pivot, half = m * 0.35
-                ls = [Layer(ink: ink, from: { let d = ($0.x - o.x) * k; return V(o.x + d, $0.y + m * 0.13 * beat * (abs(d) / half - 0.45)) })]
-            case .wag:
-                let g = tail, n = V(-g.axis.y, g.axis.x)
-                ls = [Layer(ink: ink, from: { let s = min(max((($0 - g.from) * g.axis).sum() / g.len, 0), 1.15)
-                    let a = g.wavy ? m * 0.06 * sin(4 * .pi * t - 7 * s) : m * 0.12 * pow(s, 1.7) * sin(4 * .pi * t - 1.3 * s)
-                    return $0 - n * (a * hump) })]
-            case .bulge:        // 整块图标：像果冻一样鼓一下，边缘不动
-                let o = V(m/2, m/2), a = 0.22 * sin(2 * .pi * t) * (1 - 0.4 * t)
-                ls = [Layer(ink: ink, from: { let d = ($0 - o) / (m * 0.42), r = (d*d).sum(); return r < 1 ? o + ($0 - o) * (1 - a * (1 - r) * (1 - r)) : $0 })]
             }
-            return compose(ground, ls)
+        case .blink:        // 眼睛跟着鼠标看
+            let g = s.gaze.x * m
+            for (p, e) in zip(parts, eyes) { let y = e.c.y, k = 1 / max(0.08, 2.6 / e.size.y, 1 - 0.95 * s.lid)   // 再小的眼睛闭上也留一条缝
+ ls.append(Layer(ink: p, from: { let q = $0 - g; return V(q.x, y + (q.y - y) * k) })) }
+        case .flap:         // 翅膀往下压时身体往上抬
+            let up = V(0, m * 0.07 * beat)
+            ls = [Layer(ink: body, from: { bend($0 + up) })]
+            for (p, (_, h, n)) in zip(parts, wings) {
+                let k = 1 / (1 - 0.68 * min(beat, 1.1))
+                ls.append(Layer(ink: p, from: { let q = bend($0 + up), d = ((q - h) * n).sum(); return d > 0 ? q + n * (d * (k - 1)) : q }, shade: 1 - 0.14 * beat))
+            }
+        case .flutter:      // 以中线为轴，两边一起扇
+            let k = 1 / (1 - 0.42 * beat), o = pivot, half = m * 0.35
+            ls = [Layer(ink: ink, from: { let q = bend($0), d = (q.x - o.x) * k; return V(o.x + d, q.y + m * 0.13 * beat * (abs(d) / half - 0.45)) })]
+        case .wag:
+            let g = tail, n = V(-g.axis.y, g.axis.x), e = s.power * s.side, f = s.phase
+            ls = [Layer(ink: ink, from: { let p = bend($0), u = min(max(((p - g.from) * g.axis).sum() / g.len, 0), 1.15)
+                let a = g.wavy ? m * 0.07 * sin(f - 7 * u) : m * 0.14 * pow(u, 1.7) * sin(f - 1.3 * u)
+                return p - n * (a * e) })]
+        case .bulge:        // 整块图标：鼠标到哪里，哪里就像果冻一样鼓起来，边缘不动
+            let o = V(m/2, m/2) + s.gaze.x * m * 5, a = 0.3 * s.puff.x.x, w = sway * 1.2, c = V(m/2, m/2)
+            ls = [Layer(ink: ink, from: { let e = ($0 - c) / (m * 0.46), v = (e*e).sum(); guard v < 1 else { return $0 }
+                let still = (1 - v) * (1 - v), d = ($0 - o) / (m * 0.4), r = (d*d).sum(), q = $0 - w * still
+                return r < 1 ? q - ($0 - o) * (a * (1 - r) * (1 - r) * min(1, 3 * still)) : q })]
         }
+        return compose(ground, ls)
     }
 
     private func compose(_ ground: [RGB], _ ls: [Layer]) -> CGImage {

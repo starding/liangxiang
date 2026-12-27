@@ -12,8 +12,8 @@ struct Sculpture {
     let side: CGImage       // 侧面，用来叠出厚度
     let emptyTile: CGImage  // 挖掉图形后的底板；整块出场时是一块同形状的灰底
     let foot: CGFloat       // 图形最低处离图片底边的比例，用来让它踩在卡片上
-    var move = Instinct.wag     // 平时的小动作，由形状决定
-    var nudge: [CGImage] = []   // 预先画好的每一帧
+    var puppet: Puppet! = nil   // 平时的小动作，由形状决定
+    var move: Instinct { puppet.move }
     var parts: [Part] = []  // 只有一块时为空
     var accent = NSColor.systemGray
 }
@@ -151,8 +151,7 @@ enum Sculptor {
         var c = [RGB](repeating: .zero, count: n*n), m = [Bool](repeating: false, count: n*n)
         for i in 0..<n*n where px[i*4+3] > 240 { c[i] = RGB(Float(px[i*4]), Float(px[i*4+1]), Float(px[i*4+2])) / 255; m[i] = true }
         out.accent = accent(c, m)
-        let puppet = Puppet(px: px, ink: nil, plate: nil)
-        out.move = puppet.move; out.nudge = puppet.render()
+        out.puppet = Puppet(px: px, ink: nil, plate: nil)
         return out
     }
 
@@ -227,8 +226,7 @@ enum Sculptor {
         out.accent = accent(c, solid)
         var ink = alpha
         for i in 0..<N where near[i] >= 4 { ink[i] = 0 }
-        let puppet = Puppet(px: px, ink: ink, plate: plate)
-        out.move = puppet.move; out.nudge = puppet.render()
+        out.puppet = Puppet(px: px, ink: ink, plate: plate)
         comps.sort { $0.count > $1.count }
         let kept = comps.prefix(9).filter { $0.count > total / 60 }
         if kept.count > 1 {

@@ -68,8 +68,14 @@ final class Act {
     private var partLayers: [(CATransformLayer, CGPoint)] = []
     private let art: Sculpture, scale: CGFloat, floor: CGFloat, span: ClosedRange<CGFloat>, names: [String]
     private let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    // 平时的小动作：逐帧跟着鼠标算
+    private let view: NSView, from: CGPoint?, pointer: () -> CGPoint
+    private var spirit: Spirit?, link: CADisplayLink?, moves: Any?, clock = 0.0, seen: SIMD2<Float>?
+    private var centre = CGPoint.zero, width: CGFloat = 1, leaving: Date?, spot = CGRect.zero, done: (() -> Void)?
 
-    init(item: DockItem, art: Sculpture, intro: Intro, in view: NSView, frame: CGRect, scale: CGFloat, mode: Mode = .full) {
+    init(item: DockItem, art: Sculpture, intro: Intro, in view: NSView, frame: CGRect, scale: CGFloat, mode: Mode = .full,
+         from: CGPoint? = nil, pointer: @escaping () -> CGPoint = { NSEvent.mouseLocation }) {
+        self.view = view; self.from = from; self.pointer = pointer
         self.mode = mode; self.item = item; self.art = art
         self.scale = scale
         let o = frame.origin
@@ -107,7 +113,7 @@ final class Act {
         view.layer!.addSublayer(layer)
         layer.frame = view.bounds
         // 图形出去后盖住 Dock 里的原图标，避免同时看到两个
-        tile.contents = mode == .nudge ? art.nudge.last : art.emptyTile
+        tile.contents = mode == .nudge ? nil : art.emptyTile
         tile.frame = icon; tile.contentsGravity = .resize; tile.minificationFilter = .trilinear
         if let b = item.badge, !b.isEmpty {     // 给右上角的角标留个口子
             let u = icon.width / 39, r = 7.7 * u, w = 2*r + CGFloat(b.count - 1) * 6 * u
@@ -217,8 +223,12 @@ final class Act {
         switch mode {
         case .nudge:
             guard !calm else { layer.isHidden = true; return }
-            let a = CAKeyframeAnimation(keyPath: "contents"); a.values = art.nudge; a.duration = Instinct.duration; a.calculationMode = .discrete
-            tile.add(a, forKey: "nudge")
+            let f = tile.frame, w = view.convert(CGPoint.zero, to: nil), o = view.window?.frame.origin ?? .zero
+            centre = CGPoint(x: f.midX + w.x + o.x, y: f.midY + w.y + o.y); width = f.width
+            spirit = Spirit(art.puppet, from: from.map(local) ?? SIMD2(0, 0.4))
+            link = view.displayLink(target: self, selector: #selector(tick)); link!.add(to: .main, forMode: .common)
+            // 停稳后不再刷新，鼠标再动才醒
+            moves = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in self?.link?.isPaused = false }
             return
         case .peek:
             fade(card.layer!, 0, 1, 0.07)
@@ -243,8 +253,33 @@ final class Act {
         if mood.asleep { props.snore(from: top, side: motion.side) }
     }
 
-    func exit(done: @escaping () -> Void) {
-        if mode == .nudge { layer.removeFromSuperlayer(); done(); return }
+    private func local(_ p: CGPoint) -> SIMD2<Float> { SIMD2(Float((p.x - centre.x) / width), Float((centre.y - p.y) / width)) }
+
+    @objc private func tick(_ l: CADisplayLink) {
+        guard let s = spirit else { return }
+        let dt = Float(min(max(l.targetTimestamp - clock, 1/240), 1/30)); clock = l.targetTimestamp
+        let p = leaving == nil ? local(pointer()) : nil
+        s.step(dt / 2, pointer: p.map { (($0 + (seen ?? $0)) / 2) }); s.step(dt / 2, pointer: p); seen = p
+        let rest = s.settled
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        tile.contents = s.image(); tile.isHidden = rest && s.neutral
+        CATransaction.commit()
+        if let e = leaving { if rest || e < Date() || item.frame != spot { finish() } } else if rest { l.isPaused = true }
+    }
+
+    private func finish() {
+        link?.invalidate(); link = nil; spirit = nil
+        if let m = moves { NSEvent.removeMonitor(m); moves = nil }
+        layer.removeFromSuperlayer(); let d = done; done = nil; d?()
+    }
+
+    /// now：点击时立刻让开；平时鼠标离开后把动作收完
+    func exit(now: Bool = false, done: @escaping () -> Void) {
+        if mode == .nudge {
+            self.done = done
+            if now || link == nil { finish() } else if leaving == nil { leaving = Date() + 0.3; spot = item.frame; link!.isPaused = false }
+            return
+        }
         if mode == .peek {      // 缩回牌子后面，再收牌子
             let t = 0.2
             let a = CABasicAnimation(keyPath: "position.y"); a.byValue = -Motion.peekDrop; a.duration = t * 0.7
@@ -302,25 +337,24 @@ final class Stage {
     }
     var mode: Mode? { act?.mode }
 
-    func show(_ item: DockItem, mode: Mode = .full, intro given: Intro? = nil, mood: Mood? = nil) {
+    func show(_ item: DockItem, mode: Mode = .full, intro given: Intro? = nil, mood: Mood? = nil, from: CGPoint? = nil, pointer: @escaping () -> CGPoint = { NSEvent.mouseLocation }) {
         if mode == .nudge, !canNudge(item) { hide(); return }
         let art = sculpture(for: item), f = item.frame
         guard let screen = NSScreen.screens.first(where: { $0.frame.insetBy(dx: -4, dy: -4).contains(CGPoint(x: f.midX, y: f.midY)) }) else { return }
-        hide()
+        hide(now: mode != .nudge || current.map { CFEqual($0.element, item.element) } == true)   // 同一个图标换档时不能叠着收
         if panel.frame != screen.frame { panel.setFrame(screen.frame, display: true) }
         panel.orderFrontRegardless()
         var intro = given ?? Intros.make(item)
         if let mood { intro.mood = mood }
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        let a = Act(item: item, art: art, intro: intro, in: panel.contentView!, frame: screen.frame, scale: screen.backingScaleFactor, mode: mode)
+        let a = Act(item: item, art: art, intro: intro, in: panel.contentView!, frame: screen.frame, scale: screen.backingScaleFactor, mode: mode, from: from, pointer: pointer)
         a.enter()
         CATransaction.commit()
         act = a; live += 1
-        if mode == .nudge { DispatchQueue.main.asyncAfter(deadline: .now() + Instinct.duration) { [weak self, weak a] in if let a, self?.act === a { self?.hide() } } }
     }
-    func hide() {
+    func hide(now: Bool = false) {
         guard let a = act else { return }
         act = nil
-        a.exit { [self] in live -= 1; if live == 0 { panel.orderOut(nil) } }
+        a.exit(now: now) { [self] in live -= 1; if live == 0 { panel.orderOut(nil) } }
     }
 }

@@ -36,14 +36,14 @@ final class Dock {
 
     var attached: Bool { observer != nil }
 
-    /// 可重复调用：Dock 重启或刚拿到授权时重新接上。
+    /// 可重复调用：刚拿到授权、Dock 重启、或 Dock 换了一份图标列表时重新接上。
+    /// 只比进程号不够：Dock 刚启动时给出的列表随后会被换掉，继续听旧的就再也收不到通知。
     func attach() {
-        guard AXIsProcessTrusted(),
-              let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first,
-              app.processIdentifier != pid || observer == nil else { return }
-        if let o = observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(o), .commonModes); observer = nil }
+        guard AXIsProcessTrusted(), let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return }
         let root = AXUIElementCreateApplication(app.processIdentifier)
         guard let l = (Dock.value(root, "AXChildren") as? [AXUIElement])?.first(where: { Dock.value($0, "AXRole") as? String == "AXList" }) else { return }
+        if app.processIdentifier == pid, observer != nil, let list, CFEqual(list, l) { return }
+        if let o = observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(o), .commonModes); observer = nil }
         var o: AXObserver?
         let cb: AXObserverCallback = { _, _, _, ref in Unmanaged<Dock>.fromOpaque(ref!).takeUnretainedValue().changed() }
         guard AXObserverCreate(app.processIdentifier, cb, &o) == .success, let o,
@@ -52,6 +52,8 @@ final class Dock {
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(o), .commonModes)
         pid = app.processIdentifier; list = l; observer = o
     }
+
+    var frame: CGRect { list.map(Dock.frame) ?? .zero }
 
     /// 每个应用当前的角标数字
     func badges() -> [String: Int] {

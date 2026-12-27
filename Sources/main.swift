@@ -8,7 +8,10 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var pending: DispatchWorkItem?
     var muted: CGPoint?   // 点击之后，指针离开该图标前不再出场
     var demoing = false
-    var greeted: AXUIElement?
+    var greeted: AXUIElement?   // 这次停留已经打过招呼的图标
+    var aiming: AXUIElement?    // 正准备打招呼的图标
+    var lastMove = Date.distantPast, lastPoint = CGPoint.zero
+    var awake: NSObjectProtocol?
     let home = HomeState()
     var window: NSWindow?
     var enabled: Bool {
@@ -41,13 +44,14 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let t = AXIsProcessTrusted()
             if t != self.home.trusted { self.home.trusted = t; if t { self.showHome() } }
         }
+        awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Dock hover")   // 没有窗口时系统会放慢计时器
         Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.checkPointer() }
         Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in if let d = self?.dock { News.settle(d.badges()) } }
         NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] e in
             if e.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .option { self?.optionPressed() }
         }
         NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            self?.pending?.cancel(); self?.muted = NSEvent.mouseLocation; self?.stage.hide()
+            self?.pending?.cancel(); self?.muted = NSEvent.mouseLocation; self?.stage.hide(now: true)
         }
     }
 
@@ -83,38 +87,41 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func hover(_ item: DockItem?) {
         pending?.cancel()
         guard enabled, let item, !item.subrole.contains("Separator"), !item.title.isEmpty else {
-            greeted = nil
+            greeted = nil; aiming = nil
             if !demoing { stage.hide() }
             return
         }
         if let g = greeted, CFEqual(g, item.element) { return }    // 这次停留已经打过招呼
         if let c = stage.current, !CFEqual(c.element, item.element) { stage.hide() }
         if let p = muted { if item.frame.contains(p) { return }; muted = nil }
-        let w = DispatchWorkItem { [weak self] in self?.greet(item, was: item.frame) }
+        aiming = item.element
+        let from = NSEvent.mouseLocation
+        let w = DispatchWorkItem { [weak self] in self?.greet(item, was: item.frame, from: from) }
         pending = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: w)
     }
 
     /// 等 Dock 滑到位再开始，否则位置会偏
-    private func greet(_ item: DockItem, was: CGRect) {
+    private func greet(_ item: DockItem, was: CGRect, from: CGPoint) {
         let now = item.frame
         guard now == was else {
-            let w = DispatchWorkItem { [weak self] in self?.greet(item, was: now) }
+            let w = DispatchWorkItem { [weak self] in self?.greet(item, was: now, from: from) }
             pending = w; DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: w)
             return
         }
         let full = NSEvent.modifierFlags.contains(.option)
         DispatchQueue.global(qos: .userInitiated).async {
             let intro = Intros.make(item)
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.enabled, let s = self.dock.selected(), CFEqual(s.element, item.element), self.muted == nil else { return }
+            DispatchQueue.main.async { [self] in
+                if let a = self.aiming, CFEqual(a, item.element) { self.aiming = nil }
+                guard self.enabled, let s = self.dock.selected(), CFEqual(s.element, item.element), self.muted == nil else { return }
                 if let g = self.greeted, CFEqual(g, item.element) { return }
                 self.greeted = item.element
                 let id = item.url.flatMap { Bundle(url: $0)?.bundleIdentifier }
                 let news = id.flatMap { News.take($0, intro.mood) }
                 if full { self.stage.show(s, intro: intro) }
                 else if let news { self.stage.show(s, mode: .peek, intro: Intro(name: intro.name, line: "", status: news.text, tone: news.tone, mood: intro.mood)) }
-                else { self.stage.show(s, mode: .nudge, intro: intro) }
+                else { self.stage.show(s, mode: .nudge, intro: intro, from: from) }
             }
         }
     }
@@ -127,11 +134,16 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         stage.show(s)
     }
 
-    /// Dock 偶尔不发送离开通知，用指针位置兜底
+    /// Dock 的通知会漏发，也会在它重启后断掉，所以用指针位置兜底：离开了就收场，停在图标上却没动静就补一次
     func checkPointer() {
         let p = NSEvent.mouseLocation
+        if p != lastPoint { lastPoint = p; lastMove = Date() }
         if let m = muted, hypot(m.x - p.x, m.y - p.y) > 60 { muted = nil }
         if let c = stage.current, c.fixedFrame == nil, !c.frame.insetBy(dx: -6, dy: -12).contains(p) { stage.hide() }
+        guard enabled, lastMove.timeIntervalSinceNow > -1.5 else { return }   // 鼠标不动就不去问 Dock
+        if let g = greeted, !Dock.frame(g).insetBy(dx: -6, dy: -12).contains(p) { greeted = nil }
+        guard greeted == nil, aiming == nil, dock.frame.contains(p), let s = dock.selected(), s.frame.contains(p) else { return }
+        hover(s)
     }
 
     func menuNeedsUpdate(_ m: NSMenu) {
@@ -205,8 +217,10 @@ if args.count >= 4, args[1] == "--play" {   // 不动指针，依次播放并只
         _ = stage.sculpture(for: it)
         if w.count > 1, w[1] == "nudge" || w[1] == "peek" {
             let nudge = w[1] == "nudge"
-            at(t) { stage.show(it, mode: nudge ? .nudge : .peek, intro: Intro(name: name, line: "", status: "3 条待处理", tone: .alert)) }
-            for (k, d) in (nudge ? [0.08, 0.16, 0.24, 0.32, 0.4, 0.48] : [0.08, 0.2, 0.4, 0.8, 1.5, 1.7]).enumerated() { at(t + d) { snap("p\(i)-\(k)") } }
+            // 假的鼠标：从左边进来停住，0.7 秒后往右划
+            let b = CACurrentMediaTime() + t, fake = { () -> CGPoint in let d = CACurrentMediaTime() - b; return CGPoint(x: f.midX - 4 + 18 * min(max(d - 0.7, 0) / 0.2, 1), y: f.midY) }
+            at(t) { stage.show(it, mode: nudge ? .nudge : .peek, intro: Intro(name: name, line: "", status: "3 条待处理", tone: .alert), from: CGPoint(x: f.minX, y: f.midY), pointer: fake) }
+            for (k, d) in (nudge ? [0.08, 0.2, 0.32, 0.6, 0.8, 0.95, 1.4] : [0.08, 0.2, 0.4, 0.8, 1.5, 1.7]).enumerated() { at(t + d) { snap("p\(i)-\(k)") } }
             at(t + 1.6) { stage.hide() }
             t += 2.1; continue
         }
@@ -223,15 +237,23 @@ if #available(macOS 15.0, *), args.count >= 3, args[1] == "--film" {
     app.setActivationPolicy(.accessory)
     let film = Film(args[2]); film.run(); app.run()
 }
-if args.count >= 4, args[1] == "--moves" {   // 检查表：每个图标判断成什么动作、几个关键帧
-    let apps = Array(args[3...]), s = 88, shots = [0, 4, 9, 13, 18, 23, 27, 32], cols = 3
+if args.count >= 4, args[1] == "--moves" {   // 检查表：鼠标从左边进来停住，0.9 秒后再往右划过；每个图标几个关键帧
+    let apps = Array(args[3...]), s = 88, shots = [3, 9, 15, 21, 30, 50, 58, 64, 72, 110], cols = 3
     let rows = (apps.count + cols - 1) / cols, w = s * (shots.count + 1)
     let ctx = CGContext(data: nil, width: cols * w, height: rows * s, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     ctx.setFillColor(CGColor(red: 0.45, green: 0.6, blue: 0.75, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: cols * w, height: rows * s))
     for (i, a) in apps.enumerated() {
-        let t = Date(), r = Sculptor.sculpt(NSWorkspace.shared.icon(forFile: a))
-        print(i, URL(fileURLWithPath: a).lastPathComponent, r.move.rawValue, Int(-t.timeIntervalSinceNow * 1000), "ms")
-        for (k, f) in shots.enumerated() { ctx.draw(r.nudge[f], in: CGRect(x: (i % cols) * w + k * s, y: (rows - 1 - i / cols) * s, width: s, height: s)) }
+        let t = Date(), r = Sculptor.sculpt(NSWorkspace.shared.icon(forFile: a)), made = -t.timeIntervalSinceNow * 1000
+        let sp = Spirit(r.puppet, from: SIMD2(-0.4, 0.1)); var draw = 0.0, still = 0
+        for f in 1...400 {
+            let x = Float(f < 54 ? -0.1 : min(0.4, -0.1 + Float(f - 54) * 0.04))
+            sp.step(1/60, pointer: SIMD2(x, 0.1))
+            if sp.settled { still = f; if f > 110 { break } }
+            let k = shots.firstIndex(of: f); if k == nil && f % 8 != 0 { continue }
+            let u = Date(), img = sp.image(); draw = max(draw, -u.timeIntervalSinceNow * 1000)
+            if let k { ctx.draw(img, in: CGRect(x: (i % cols) * w + k * s, y: (rows - 1 - i / cols) * s, width: s, height: s)) }
+        }
+        print(i, URL(fileURLWithPath: a).lastPathComponent, r.move.rawValue, Int(made), "ms", String(format: "最慢一帧 %.1f ms，停稳 %.1f s", draw, Double(still) / 60))
     }
     savePNG(ctx.makeImage()!, args[2]); exit(0)
 }
