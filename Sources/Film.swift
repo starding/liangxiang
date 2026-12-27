@@ -10,7 +10,7 @@ final class Film: NSObject, SCRecordingOutputDelegate {
     static let W: CGFloat = 720, H: CGFloat = 405, icon: CGFloat = 54
 
     let scenes = [
-        Scene(app: "Slack", caption: T("鼠标停上去，它就出来介绍自己", "Hover an icon and it introduces itself"), status: T("已运行 3 小时", "Up 3 hr"), tone: .running, mood: Mood(), hold: 3.9),
+        Scene(app: "Slack", caption: T("停满 1 秒，它跳出来介绍自己", "Stay a second and it introduces itself"), status: T("已运行 3 小时", "Up 3 hr"), tone: .running, mood: Mood(), hold: 3.9),
         Scene(app: "Finder", caption: T("掏出它管的东西", "It pulls out what it looks after"), status: T("运行中", "Running"), tone: .running, mood: Mood(), hold: 3.4),
         Scene(app: "DeepSeek", caption: T("鲸鱼会喷水", "The whale spouts"), status: T("已运行 40 分钟", "Up 40 min"), tone: .running, mood: Mood(), hold: 3.4),
         Scene(app: "Antigravity", caption: T("名叫反重力，就真的失重", "Antigravity really floats"), status: T("已运行 2 小时", "Up 2 hr"), tone: .running, mood: Mood(), hold: 3.5),
@@ -22,7 +22,7 @@ final class Film: NSObject, SCRecordingOutputDelegate {
     let order = ["Finder", "Gemini", "Slack", "DeepSeek", "Claude", "Antigravity", "Gmail", "Trash"]
     let out: URL
     let win = NSWindow(contentRect: CGRect(x: 0, y: 0, width: Film.W, height: Film.H), styleMask: .borderless, backing: .buffered, defer: false)
-    let pointer = CALayer(), caption = CATextLayer(), sub = CATextLayer()
+    let set = NSView(), pointer = CALayer(), caption = CATextLayer(), sub = CATextLayer()
     var stream: SCStream?
 
     init(_ path: String) { out = URL(fileURLWithPath: path) }
@@ -51,11 +51,13 @@ final class Film: NSObject, SCRecordingOutputDelegate {
     func after(_ t: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
 
     func build() {
-        let v = NSView(frame: win.contentLayoutRect); v.wantsLayer = true; win.contentView = v
-        let bg = CAGradientLayer(); bg.frame = v.bounds; bg.zPosition = -10
+        // 字幕在外层，推近镜头时不跟着放大
+        let root = NSView(frame: win.contentLayoutRect); root.wantsLayer = true; win.contentView = root
+        let v = set; v.frame = root.bounds; v.wantsLayer = true; root.addSubview(v)
+        let bg = CAGradientLayer(); bg.frame = root.bounds; bg.zPosition = -10
         bg.colors = [NSColor(srgbRed: 0.27, green: 0.38, blue: 0.53, alpha: 1).cgColor, NSColor(srgbRed: 0.56, green: 0.68, blue: 0.78, alpha: 1).cgColor]
         bg.startPoint = CGPoint(x: 0.5, y: 0); bg.endPoint = CGPoint(x: 0.5, y: 1)
-        v.layer!.addSublayer(bg)
+        root.layer!.insertSublayer(bg, at: 0)
         let a = frame(order.first!), b = frame(order.last!), bar = CALayer()
         bar.frame = CGRect(x: a.minX - 10, y: 12, width: b.maxX - a.minX + 20, height: a.height + 14)
         bar.backgroundColor = NSColor(white: 1, alpha: 0.24).cgColor; bar.cornerRadius = 21; bar.cornerCurve = .continuous
@@ -93,9 +95,56 @@ final class Film: NSObject, SCRecordingOutputDelegate {
         }
     }
 
+    /// 推近到某个图标；nil 回到全景
+    func zoom(_ n: String?, _ d: Double) {
+        CATransaction.begin(); CATransaction.setAnimationDuration(d); CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
+        if let n {
+            let k: CGFloat = 2.6, f = frame(n), l = set.layer!, m = CGPoint(x: l.bounds.width * l.anchorPoint.x, y: l.bounds.height * l.anchorPoint.y)
+            // 让图标落在画面中间偏下
+            let x = min(max(f.midX, Film.W / 2 / k), Film.W - Film.W / 2 / k)
+            l.sublayerTransform = CATransform3DScale(CATransform3DMakeTranslation(Film.W / 2 - m.x - (x - m.x) * k, 150 - m.y - (f.midY - m.y) * k, 0), k, k, 1)
+        } else { set.layer!.sublayerTransform = CATransform3DIdentity }
+        CATransaction.commit()
+    }
+
+    /// 平时的样子：划过不动，停下来轻轻动一下，来回划它会跟着动。返回下一段的开始时间
+    func warmup(_ art: [String: Sculpture], at t: Double) -> Double {
+        let y = frame("Slack").midY - 8, sweep = frame("Gmail").midX
+        func glide(_ x: CGFloat, _ d: Double) {
+            CATransaction.begin(); CATransaction.setAnimationDuration(d); CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
+            pointer.position = CGPoint(x: x, y: y); CATransaction.commit()
+        }
+        after(t) { self.say(self.sub, ""); self.say(self.caption, T("划过，不打扰", "Pass by and they stay quiet")); self.pointer.position = CGPoint(x: self.frame("Finder").midX, y: y) }
+        after(t + 0.5) { glide(sweep, 1.5) }
+        var now = t + 2.4
+        for (i, n) in ["DeepSeek", "Claude", "Finder"].enumerated() {
+            let f = frame(n), at = now, u = url(n)
+            var act: Act?
+            after(at) {
+                if i == 0 { self.say(self.caption, T("停下，轻轻动一下", "Pause and they stir")) }
+                if i == 2 { self.say(self.caption, T("来回划，它跟着你", "Move around and they follow")) }
+                glide(f.midX - 4, 0.45); self.zoom(n, 0.45)
+            }
+            after(at + 0.5) {
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                act = Act(item: DockItem(element: AXUIElementCreateSystemWide(), title: n, subrole: "", url: u, badge: nil, fixedFrame: f), art: art[n]!, intro: Intro(name: n, line: "", status: nil, tone: .idle, mood: Mood()),
+                          in: self.set, frame: CGRect(x: 0, y: 0, width: Film.W, height: Film.H), scale: 2, mode: .nudge,
+                          from: self.win.convertPoint(toScreen: CGPoint(x: f.minX, y: y)), pointer: {
+                              return self.win.convertPoint(toScreen: self.pointer.presentation()?.position ?? self.pointer.position) })
+                act!.enter(); CATransaction.commit()
+            }
+            let hold = i == 2 ? 2.6 : 1.3
+            if i == 2 { for (k, x) in [16.0, -18, 16, -6].enumerated() { after(at + 1.0 + Double(k) * 0.42) { act?.wake(); glide(f.midX + x, 0.38) } } }
+            after(at + 0.5 + hold) { act?.exit {}; act = nil }
+            now = at + 0.7 + hold
+        }
+        after(now) { self.zoom(nil, 0.5) }
+        return now + 0.5
+    }
+
     func play(_ art: [String: Sculpture]) {
         after(0.2) { self.say(self.caption, T("亮相", "Liangxiang")); self.say(self.sub, T("让 Dock 图标跳出来，演给你看", "Your Dock icons, putting on a show")) }
-        var t = 2.1
+        var t = warmup(art, at: 2.1)
         let lines = Intros.load(Intros.builtin)
         for (i, s) in scenes.enumerated() {
             let f = frame(s.app), u = url(s.app)
@@ -113,7 +162,7 @@ final class Film: NSObject, SCRecordingOutputDelegate {
                 let id = u.flatMap { Bundle(url: $0)?.bundleIdentifier } ?? "trash"
                 CATransaction.begin(); CATransaction.setDisableActions(true)
                 act = Act(item: item, art: art[s.app]!, intro: Intro(name: s.app, line: lines[id] ?? "", status: s.status, tone: s.tone, mood: s.mood),
-                          in: self.win.contentView!, frame: CGRect(x: 0, y: 0, width: Film.W, height: Film.H), scale: 2)
+                          in: self.set, frame: CGRect(x: 0, y: 0, width: Film.W, height: Film.H), scale: 2)
                 act!.enter(); CATransaction.commit()
             }
             after(t + 0.65 + s.hold) { act?.exit {} }

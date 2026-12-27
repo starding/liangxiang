@@ -216,7 +216,7 @@ final class Act {
             spirit = Spirit(art.puppet, from: from.map(local) ?? SIMD2(0, 0.4))
             tile.isHidden = true    // 第一帧核对过位置再露面
             // 停稳后不再刷新，鼠标再动才醒
-            moves = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in self?.link?.isPaused = false }
+            moves = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in self?.wake() }
             return
         case .full: break
         }
@@ -268,6 +268,8 @@ final class Act {
         // 还盖着的时候（眼睛正看着鼠标）不能睡，否则 Dock 滑走时会落在原地
         if let e = leaving { if rest || e < Date() || !placed { finish() } } else if rest && s.neutral { l.isPaused = true }
     }
+
+    func wake() { link?.isPaused = false }
 
     private func finish() {
         link?.invalidate(); link = nil; spirit = nil
