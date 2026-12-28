@@ -2,9 +2,9 @@
 
 [English](README.md) · 中文
 
-让 macOS 的 Dock 图标活过来：鼠标停下，它在原位轻轻动一下；继续停 1 秒，它跳出来演一整段。
+让 macOS 的 Dock 图标活过来：鼠标停下，它在原位轻轻动一下；继续停 1 秒，它变成一片薄玻璃跳出来，演一整段。
 
-[![演示](media/demo.gif)](media/demo.mp4)
+[![演示](media/demo.webp)](media/demo.mp4)
 
 [完整视频](media/demo.mp4)。画面由应用自己的动画代码在模拟的 Dock 里录制，状态是示例数据。
 
@@ -35,6 +35,8 @@ defaults write local.liangxiang rest -float 1800
 
 在系统设置里打开“减弱动态效果”后，图标平时不动，完整表演只有淡入淡出。
 
+macOS 26 起，图形、卡片和道具都是液态玻璃，颜色会随背后的内容略有变化。在 macOS 14、15 上，或打开“降低透明度”后，卡片是实心的，图形不透光。
+
 ## 完整表演在说什么
 
 **它是干什么的**：Slack 炸成几块再拼回来，鲸鱼喷水，废纸篓把文件吃掉，Antigravity 失重翻身，其他图标会掏出自己管的东西。
@@ -50,7 +52,7 @@ defaults write local.liangxiang rest -float 1800
 
 ## 安装
 
-需要 macOS 14 或更高版本，以及 Xcode 16 或对应的命令行工具。
+需要 macOS 14 或更高版本，以及 Xcode 16 或更高版本（或对应的命令行工具）。玻璃效果需要用 Xcode 26 或更高版本编译。
 
 ```bash
 git clone https://github.com/starding/liangxiang.git
@@ -101,9 +103,11 @@ open ~/Applications/Liangxiang.app
 - `Instinct.swift`：按连通区域把图形拆成零件，再分析色块、接缝、对称性和重心，选出平时的小动作。
 - `Spirit.swift`：平时小动作的物理，弹簧、摩擦和卡位都由鼠标推动，停稳后不再刷新。
 - `Motion.swift`：完整表演是「时间 → 姿态」的函数，包括重力、压扁拉长和落地余震。`Props.swift` 用同样的办法算珠子、水花、热气和道具。
-- `Shader.swift`、`Painter.swift`：全部用 Metal 画。在图标里，图形是一层从上方打光的薄片；跳出来后是有厚度的实体，按距离贴图做光线步进，转身时边缘、高光和影子都跟着变。
+- `Shader.swift`、`Painter.swift`：全部用 Metal 画。在图标里，图形是一层从上方打光的薄片；跳出来后是一片带颜色的玻璃，按距离贴图做光线步进：边缘有亮边，下半截透出背景，影子带着图形的颜色，转身时都跟着变。
+- `Glass.swift`：在图形后面垫一层系统的液态玻璃，卡片和装着道具的水滴也用它做。卡片由 Dock 自己的名字气泡长大而成。
 - `Show.swift`：一次出场从头到尾的过程。`Stage.swift` 把它放到图标上，Dock 滑动时跟着走。
 - `Dock.swift`：通过辅助功能接口监听 Dock 当前选中的图标。
+- `icon/AppIcon.icon`：应用图标。用 Icon Composer 打开修改，再用 `build.sh` 里写的命令编译。
 
 不用鼠标也能查看画面：用 `--help` 运行应用里的可执行文件，会列出把动作画成图片的命令。
 

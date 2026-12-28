@@ -25,6 +25,7 @@ final class Film {
     static let strip: CGFloat = 2
     let win = NSWindow(contentRect: CGRect(x: 0, y: 0, width: Film.W, height: Film.H + Film.strip), styleMask: .borderless, backing: .buffered, defer: false)
     let mark = CALayer(), scene = NSView(), set = NSView(), pointer = CALayer(), caption = CATextLayer(), sub = CATextLayer()
+    private let tip = CAShapeLayer(), tag = CATextLayer()       // 停在图标上时，Dock 自己显示名字的气泡
     private var clock = 0.0, length = 0.0, camera = SIMD3<Double>(1, 0, 0)      // camera：放大多少、挪多少
     private var plan: [(at: Double, run: () -> Void)] = [], moves: [(from: Double, to: Double, step: (Double) -> Void)] = [], acts: [Act] = []
 
@@ -48,6 +49,28 @@ final class Film {
         l.zPosition = 900
         scene.layer!.addSublayer(l)
     }
+    /// 圆角的气泡，下面有个小尾巴
+    private func name(_ n: String?) {
+        tip.opacity = n == nil ? 0 : 1; guard let n else { return }
+        let i = Act.iconRect(frame(n)), s = Act.label(n), x = s.width / 2, p = CGMutablePath()
+        p.addRoundedRect(in: CGRect(origin: .zero, size: s), cornerWidth: s.height / 2, cornerHeight: s.height / 2)
+        p.move(to: CGPoint(x: x - 9, y: 0)); p.addQuadCurve(to: CGPoint(x: x, y: -6), control: CGPoint(x: x - 4, y: -1)); p.addQuadCurve(to: CGPoint(x: x + 9, y: 0), control: CGPoint(x: x + 4, y: -1)); p.closeSubpath()
+        tip.path = p; tip.frame = CGRect(origin: CGPoint(x: i.midX - x, y: i.maxY + Act.gap), size: s); tag.frame = CGRect(x: 0, y: 3.5, width: s.width, height: 19); tag.string = n
+    }
+    /// 几道起伏的坡，有明有暗，才看得出玻璃透不透
+    static func wallpaper() -> CGImage {
+        let w = W * 2, h = H * 2, c = CGContext(data: nil, width: Int(w), height: Int(h), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        func rgb(_ x: UInt32) -> CGColor { CGColor(srgbRed: CGFloat(x >> 16) / 255, green: CGFloat(x >> 8 & 255) / 255, blue: CGFloat(x & 255) / 255, alpha: 1) }
+        func fill(_ a: UInt32, _ b: UInt32, _ top: CGFloat, _ low: CGFloat) { c.drawLinearGradient(CGGradient(colorsSpace: nil, colors: [rgb(a), rgb(b)] as CFArray, locations: [0, 1])!, start: CGPoint(x: 0, y: top), end: CGPoint(x: 0, y: low), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]) }
+        fill(0x3E7BD6, 0xBFD8F6, h, h * 0.45)
+        for (y, tall, long, shift, a, b) in [(0.60, 0.07, 1.5, 0.3, 0x8FB4F4, 0x5E86E4), (0.47, 0.09, 1.2, 2.1, 0xB9A2F2, 0x7D6BDC), (0.33, 0.08, 1.4, 4.0, 0xF3A9C4, 0xC777BE), (0.17, 0.07, 1.1, 5.4, 0xFFD0A6, 0xF29A94)] as [(CGFloat, CGFloat, CGFloat, CGFloat, UInt32, UInt32)] {
+            let p = CGMutablePath(); p.move(to: .zero)
+            for x in stride(from: 0, through: w, by: 4) { p.addLine(to: CGPoint(x: x, y: h * (y + tall * sin(x / w * long * 2 * .pi + shift) * (0.6 + 0.4 * x / w)))) }
+            p.addLine(to: CGPoint(x: w, y: 0)); p.closeSubpath()
+            c.saveGState(); c.addPath(p); c.clip(); fill(a, b, h * (y + tall), h * (y - 0.22)); c.restoreGState()
+        }
+        return c.makeImage()!
+    }
     func after(_ t: Double, _ f: @escaping () -> Void) { plan.append((t, f)) }
     /// 从此刻起花 d 秒，把 k 从 0 推到 1
     func animate(_ d: Double, _ step: @escaping (Double) -> Void) { moves.append((clock, clock + d, step)) }
@@ -63,18 +86,17 @@ final class Film {
         mark.frame = CGRect(x: 0, y: 0, width: Film.W, height: Film.strip); root.layer!.addSublayer(mark)
         scene.frame = CGRect(x: 0, y: Film.strip, width: Film.W, height: Film.H); scene.wantsLayer = true; root.addSubview(scene)
         let v = set; v.frame = scene.bounds; v.wantsLayer = true; scene.addSubview(v)
-        let bg = CAGradientLayer(); bg.frame = scene.bounds; bg.zPosition = -10
-        bg.colors = [NSColor(srgbRed: 0.27, green: 0.38, blue: 0.53, alpha: 1).cgColor, NSColor(srgbRed: 0.56, green: 0.68, blue: 0.78, alpha: 1).cgColor]
-        bg.startPoint = CGPoint(x: 0.5, y: 0); bg.endPoint = CGPoint(x: 0.5, y: 1)
-        scene.layer!.insertSublayer(bg, at: 0)
-        let a = frame(order.first!), b = frame(order.last!), bar = CALayer()
-        bar.frame = CGRect(x: a.minX - 10, y: 12, width: b.maxX - a.minX + 20, height: a.height + 14)
-        bar.backgroundColor = NSColor(white: 1, alpha: 0.24).cgColor; bar.cornerRadius = 21; bar.cornerCurve = .continuous
-        v.layer!.addSublayer(bar)
+        let bg = CALayer(); bg.frame = scene.bounds; bg.zPosition = -10; bg.contents = Film.wallpaper(); scene.layer!.insertSublayer(bg, at: 0)
+        let a = frame(order.first!), b = frame(order.last!), bar = CALayer(), shelf = NSView(frame: v.bounds)
+        bar.frame = CGRect(x: a.minX - 10, y: 12, width: b.maxX - a.minX + 20, height: a.height + 7)
+        bar.backgroundColor = CGColor(gray: 1, alpha: 0.42); bar.cornerRadius = 21; bar.cornerCurve = .continuous
+        shelf.wantsLayer = true; v.addSubview(shelf); shelf.layer!.addSublayer(bar)
         for n in order {
             let l = CALayer(); l.frame = Act.iconRect(frame(n)); l.contents = Sculptor.cgImage(Sculptor.bitmap(image(n))); l.minificationFilter = .trilinear
-            v.layer!.addSublayer(l)
+            shelf.layer!.addSublayer(l)
         }
+        tip.fillColor = CGColor(gray: 1, alpha: 0.5); tip.opacity = 0; shelf.layer!.addSublayer(tip); tip.addSublayer(tag)
+        tag.font = NSFont.systemFont(ofSize: 15); tag.fontSize = 15; tag.alignmentMode = .center; tag.contentsScale = 5; tag.foregroundColor = CGColor(gray: 0, alpha: 0.85)
         let cur = NSCursor.arrow.image
         pointer.contents = cur.layerContents(forContentsScale: 4); pointer.bounds = CGRect(origin: .zero, size: CGSize(width: cur.size.width * 1.3, height: cur.size.height * 1.3))
         pointer.anchorPoint = CGPoint(x: 0.25, y: 0.85); pointer.position = CGPoint(x: Film.W - 90, y: 170); pointer.zPosition = 950
@@ -88,7 +110,7 @@ final class Film {
 
     func run() {
         guard let painter = Painter.shared else { print("没有 Metal"); exit(1) }
-        build(); play(Dictionary(uniqueKeysWithValues: order.map { ($0, Art(image($0), painter)) })); plan.sort { $0.at < $1.at }
+        NSApp.appearance = NSAppearance(named: .aqua); build(); play(Dictionary(uniqueKeysWithValues: order.map { ($0, Art(image($0), painter)) })); plan.sort { $0.at < $1.at }
         Task { @MainActor in
             do { try await shoot(); print("已保存", out.path); exit(0) } catch { print("录制失败", error); exit(1) }
         }
@@ -153,9 +175,9 @@ final class Film {
         let cast = Cast(art, kind: how.first.flatMap(Kind.init), props: Array(how.dropFirst()), asleep: mood.asleep, dark: false, glass: Glass.on, Painter.shared!)
         let a = Act(item, cast, Intro(name: n, line: Intros.load(Intros.builtin)[id] ?? "", status: status, tone: tone, mood: mood), in: set, origin: o, scale: 2 * zoom, dark: false, painter: Painter.shared!,
                     from: from.map { CGPoint(x: o.x + $0.x, y: o.y + $0.y) }, pointer: { [self] in CGPoint(x: o.x + pointer.position.x, y: o.y + pointer.position.y) })
-        a.enter(byHand: true); acts.append(a); return a
+        a.enter(byHand: true); acts.append(a); if zoom == 1 { name(n) }; return a
     }
-    func end(_ a: Act?) { a?.exit { [self] in acts.removeAll { $0 === a } } }
+    func end(_ a: Act?) { name(nil); a?.exit { [self] in acts.removeAll { $0 === a } } }
 
     /// 平时的样子：划过不动，停下来轻轻动一下，来回划它会跟着动。返回下一段的开始时间
     func warmup(_ art: [String: Art], at t: Double) -> Double {

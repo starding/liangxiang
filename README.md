@@ -2,11 +2,11 @@
 
 English · [中文](README.zh-CN.md)
 
-Bring your macOS Dock icons to life. They stir in place when you pause on them, and put on a full 3D show if you stay for a second.
+Bring your macOS Dock icons to life. They stir in place when you pause on them. Stay for a second, and they jump out as thin sheets of glass and put on a full show.
 
 *Liangxiang* (亮相) is the moment in Chinese opera when a performer strikes a pose for the audience.
 
-[![Demo](media/demo.en.gif)](media/demo.en.mp4)
+[![Demo](media/demo.en.webp)](media/demo.en.mp4)
 
 [Full video](media/demo.en.mp4). It was recorded with the app's own animation code in a mock Dock, using sample status data.
 
@@ -37,6 +37,8 @@ Apps with their own Dock tile plug-in can swap their icon. Liangxiang looks up t
 
 If Reduce Motion is on in System Settings, the icons stay still, and the full show simply fades in and out.
 
+On macOS 26 and later, the glyph, its card and its props are Liquid Glass, so their colors shift a little with whatever is behind them. On macOS 14 and 15, or with Reduce Transparency on, the card is solid and the glyph is opaque.
+
 ## What the full show means
 
 **What the app does:** Slack bursts apart and reassembles, the whale spouts, the Trash eats files, Antigravity floats and flips. Other icons pull out the things they look after.
@@ -52,7 +54,7 @@ If Reduce Motion is on in System Settings, the icons stay still, and the full sh
 
 ## Install
 
-You need macOS 14 or later, and Xcode 16 or later or the matching command line tools.
+You need macOS 14 or later, and Xcode 16 or later or the matching command line tools. The glass needs Xcode 26 or later.
 
 ```bash
 git clone https://github.com/starding/liangxiang.git
@@ -103,9 +105,11 @@ Everything on screen is computed fresh for each frame, so one move flows into th
 - `Instinct.swift` splits the glyph into connected parts, and reads color regions, seams, symmetry and balance to pick the everyday move.
 - `Spirit.swift` is the everyday physics: springs, friction and detents pushed by the pointer. It stops refreshing once everything is still.
 - `Motion.swift` defines the full show as a function from time to pose, with gravity, squash and stretch, and landing aftershocks. `Props.swift` does the same for the beads, water, steam and props.
-- `Shader.swift` and `Painter.swift` draw it all in Metal. Inside its icon, the glyph is a thin tile lit from above. Outside, it is a solid with real thickness, ray marched from the distance textures, so it keeps its edges, highlights and shadows as it turns.
+- `Shader.swift` and `Painter.swift` draw it all in Metal. Inside its icon, the glyph is a thin tile lit from above. Outside, it is a sheet of tinted glass, ray marched from the distance textures: its rim catches the light, its lower half lets the background through, and its shadow keeps its color, all of it turning with the glyph.
+- `Glass.swift` puts the system's Liquid Glass behind the glyph, and builds the card and the droplets that carry the props from it. The card grows out of the Dock's own name label.
 - `Show.swift` runs one performance from start to finish. `Stage.swift` puts it on the icon and follows the Dock when it slides.
 - `Dock.swift` watches the Dock's selected item through the Accessibility API.
+- `icon/AppIcon.icon` is the app icon. Open it in Icon Composer to change it, then compile it with the command in `build.sh`.
 
 To look at the drawing without hovering, run the app binary with `--help` for a list of commands that render moves to an image.
 
