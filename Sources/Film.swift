@@ -1,29 +1,32 @@
 import AppKit
-import ScreenCaptureKit
 import AVFoundation
+import ScreenCaptureKit
 
 /// 录制演示视频：--film 输出.mp4
 /// 用正式的动画代码，在一个模拟的 Dock 里表演；状态是示例数据。
-@available(macOS 15.0, *)
-final class Film: NSObject, SCRecordingOutputDelegate {
-    struct Scene { let app: String, caption: String, status: String?, tone: Intro.Tone, mood: Mood, hold: Double }
-    static let W: CGFloat = 720, H: CGFloat = 405, icon: CGFloat = 54
+/// 不跟着时钟录：一帧一帧往前推，每帧等画面更新了再截，电脑再忙也不会丢帧。
+final class Film {
+    struct Take { let app: String, caption: String, status: String?, tone: Intro.Tone, mood: Mood, hold: Double }
+    static let W: CGFloat = 576, H: CGFloat = 400, icon: CGFloat = 54, fps = 60
 
-    let scenes = [
-        Scene(app: "Slack", caption: T("停满 1 秒，它跳出来介绍自己", "Stay a second and it introduces itself"), status: T("已运行 3 小时", "Up 3 hr"), tone: .running, mood: Mood(), hold: 3.9),
-        Scene(app: "Finder", caption: T("掏出它管的东西", "It pulls out what it looks after"), status: T("运行中", "Running"), tone: .running, mood: Mood(), hold: 3.4),
-        Scene(app: "DeepSeek", caption: T("鲸鱼会喷水", "The whale spouts"), status: T("已运行 40 分钟", "Up 40 min"), tone: .running, mood: Mood(), hold: 3.4),
-        Scene(app: "Antigravity", caption: T("名叫反重力，就真的失重", "Antigravity really floats"), status: T("已运行 2 小时", "Up 2 hr"), tone: .running, mood: Mood(), hold: 3.5),
-        Scene(app: "Trash", caption: T("废纸篓负责吃", "The Trash gets fed"), status: nil, tone: .idle, mood: Mood(), hold: 3.2),
-        Scene(app: "Gmail", caption: T("4 条待处理，掉 4 颗珠子催你", "4 waiting? 4 beads drop"), status: T("4 条待处理", "4 waiting for you"), tone: .alert, mood: Mood(alerts: 4), hold: 5.6),
-        Scene(app: "Claude", caption: T("CPU 高，就转得飞快还冒汽", "High CPU? It spins fast and steams"), status: T("已运行 5 小时 · CPU 120%", "Up 5 hr · CPU 120%"), tone: .running, mood: Mood(load: 1.2), hold: 4.4),
-        Scene(app: "Gemini", caption: T("太久没打开，抖抖灰，接着睡", "Unopened for weeks? Dusty, then back to sleep"), status: T("上次打开：3周前", "Last opened 3 weeks ago"), tone: .idle, mood: Mood(asleep: true, dusty: true), hold: 7.0),
+    let takes = [
+        Take(app: "Slack", caption: T("停满 1 秒，它跳出来介绍自己", "Stay a second and it introduces itself"), status: T("已运行 3 小时", "Up 3 hr"), tone: .running, mood: Mood(), hold: 3.9),
+        Take(app: "Finder", caption: T("掏出它管的东西", "It pulls out what it looks after"), status: T("运行中", "Running"), tone: .running, mood: Mood(), hold: 3.4),
+        Take(app: "DeepSeek", caption: T("鲸鱼会喷水", "The whale spouts"), status: T("已运行 40 分钟", "Up 40 min"), tone: .running, mood: Mood(), hold: 3.4),
+        Take(app: "Antigravity", caption: T("名叫反重力，就真的失重", "Antigravity really floats"), status: T("已运行 2 小时", "Up 2 hr"), tone: .running, mood: Mood(), hold: 3.5),
+        Take(app: "Trash", caption: T("废纸篓负责吃", "The Trash gets fed"), status: nil, tone: .idle, mood: Mood(), hold: 3.2),
+        Take(app: "Gmail", caption: T("4 条待处理，掉 4 颗珠子催你", "4 waiting? 4 beads drop"), status: T("4 条待处理", "4 waiting for you"), tone: .alert, mood: Mood(alerts: 4), hold: 5.6),
+        Take(app: "Claude", caption: T("CPU 高，就转得飞快还冒汽", "High CPU? It spins fast and steams"), status: T("已运行 5 小时 · CPU 120%", "Up 5 hr · CPU 120%"), tone: .running, mood: Mood(load: 1.2), hold: 4.4),
+        Take(app: "Gemini", caption: T("太久没打开，抖抖灰，接着睡", "Unopened for weeks? Dusty, then back to sleep"), status: T("上次打开：3周前", "Last opened 3 weeks ago"), tone: .idle, mood: Mood(asleep: true, dusty: true), hold: 7.0),
     ]
     let order = ["Finder", "Gemini", "Slack", "DeepSeek", "Claude", "Antigravity", "Gmail", "Trash"]
     let out: URL
-    let win = NSWindow(contentRect: CGRect(x: 0, y: 0, width: Film.W, height: Film.H), styleMask: .borderless, backing: .buffered, defer: false)
-    let set = NSView(), pointer = CALayer(), caption = CATextLayer(), sub = CATextLayer()
-    var stream: SCStream?
+    /// 画面下面多出一条，每帧换一种灰，用来确认截到的是这一帧；不进视频
+    static let strip: CGFloat = 2
+    let win = NSWindow(contentRect: CGRect(x: 0, y: 0, width: Film.W, height: Film.H + Film.strip), styleMask: .borderless, backing: .buffered, defer: false)
+    let mark = CALayer(), scene = NSView(), set = NSView(), pointer = CALayer(), caption = CATextLayer(), sub = CATextLayer()
+    private var clock = 0.0, length = 0.0, camera = SIMD3<Double>(1, 0, 0)      // camera：放大多少、挪多少
+    private var plan: [(at: Double, run: () -> Void)] = [], moves: [(from: Double, to: Double, step: (Double) -> Void)] = [], acts: [Act] = []
 
     init(_ path: String) { out = URL(fileURLWithPath: path) }
 
@@ -43,137 +46,164 @@ final class Film: NSObject, SCRecordingOutputDelegate {
         l.font = NSFont.systemFont(ofSize: size, weight: w); l.fontSize = size; l.alignmentMode = .center; l.contentsScale = 2
         l.foregroundColor = NSColor.white.cgColor; l.frame = CGRect(x: 0, y: y, width: Film.W, height: size * 1.4)
         l.zPosition = 900
-        win.contentView!.layer!.addSublayer(l)
+        scene.layer!.addSublayer(l)
     }
+    func after(_ t: Double, _ f: @escaping () -> Void) { plan.append((t, f)) }
+    /// 从此刻起花 d 秒，把 k 从 0 推到 1
+    func animate(_ d: Double, _ step: @escaping (Double) -> Void) { moves.append((clock, clock + d, step)) }
     func say(_ l: CATextLayer, _ s: String) {
-        CATransaction.begin(); CATransaction.setAnimationDuration(0.3); l.string = s; l.opacity = s.isEmpty ? 0 : 1; CATransaction.commit()
+        let was = Double(l.opacity)
+        animate(0.4) { k in if k < 0.4 { l.opacity = Float(was * (1 - k / 0.4)) } else { l.string = s; l.opacity = s.isEmpty ? 0 : Float((k - 0.4) / 0.6) } }
     }
-    func after(_ t: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
+    func glide(_ p: CGPoint, _ d: Double) { let a = pointer.position; animate(d) { [self] k in pointer.position = CGPoint(x: a.x + (p.x - a.x) * k, y: a.y + (p.y - a.y) * k) } }
 
     func build() {
         // 字幕在外层，推近镜头时不跟着放大
         let root = NSView(frame: win.contentLayoutRect); root.wantsLayer = true; win.contentView = root
-        let v = set; v.frame = root.bounds; v.wantsLayer = true; root.addSubview(v)
-        let bg = CAGradientLayer(); bg.frame = root.bounds; bg.zPosition = -10
+        mark.frame = CGRect(x: 0, y: 0, width: Film.W, height: Film.strip); root.layer!.addSublayer(mark)
+        scene.frame = CGRect(x: 0, y: Film.strip, width: Film.W, height: Film.H); scene.wantsLayer = true; root.addSubview(scene)
+        let v = set; v.frame = scene.bounds; v.wantsLayer = true; scene.addSubview(v)
+        let bg = CAGradientLayer(); bg.frame = scene.bounds; bg.zPosition = -10
         bg.colors = [NSColor(srgbRed: 0.27, green: 0.38, blue: 0.53, alpha: 1).cgColor, NSColor(srgbRed: 0.56, green: 0.68, blue: 0.78, alpha: 1).cgColor]
         bg.startPoint = CGPoint(x: 0.5, y: 0); bg.endPoint = CGPoint(x: 0.5, y: 1)
-        root.layer!.insertSublayer(bg, at: 0)
+        scene.layer!.insertSublayer(bg, at: 0)
         let a = frame(order.first!), b = frame(order.last!), bar = CALayer()
         bar.frame = CGRect(x: a.minX - 10, y: 12, width: b.maxX - a.minX + 20, height: a.height + 14)
         bar.backgroundColor = NSColor(white: 1, alpha: 0.24).cgColor; bar.cornerRadius = 21; bar.cornerCurve = .continuous
         v.layer!.addSublayer(bar)
         for n in order {
-            let l = CALayer(); l.frame = Act.iconRect(frame(n), W: Film.W); l.contents = Sculptor.cgImage(Sculptor.bitmap(image(n))); l.minificationFilter = .trilinear
+            let l = CALayer(); l.frame = Act.iconRect(frame(n)); l.contents = Sculptor.cgImage(Sculptor.bitmap(image(n))); l.minificationFilter = .trilinear
             v.layer!.addSublayer(l)
         }
         let cur = NSCursor.arrow.image
         pointer.contents = cur.layerContents(forContentsScale: 4); pointer.bounds = CGRect(origin: .zero, size: CGSize(width: cur.size.width * 1.3, height: cur.size.height * 1.3))
-        pointer.anchorPoint = CGPoint(x: 0.25, y: 0.85); pointer.position = CGPoint(x: 560, y: 170); pointer.zPosition = 950
+        pointer.anchorPoint = CGPoint(x: 0.25, y: 0.85); pointer.position = CGPoint(x: Film.W - 90, y: 170); pointer.zPosition = 950
         v.layer!.addSublayer(pointer)
-        text(caption, 24, .semibold, y: 358); text(sub, 15, .medium, y: 332)
+        text(caption, 22, .semibold, y: Film.H - 44); text(sub, 14, .medium, y: Film.H - 68)
         caption.opacity = 0; sub.opacity = 0
-        win.level = .normal; win.isReleasedWhenClosed = false
-        win.setFrameOrigin(NSScreen.main!.frame.origin); win.orderBack(nil)
+        // 放在屏幕外，角上露 2 个像素，不挡人。所有桌面上都有，切换桌面时才不会被淡出
+        win.level = .screenSaver; win.ignoresMouseEvents = true; win.isReleasedWhenClosed = false; win.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
+        let s = NSScreen.main!.frame; win.setFrameOrigin(CGPoint(x: s.minX - Film.W + 2, y: s.minY - win.frame.height + 2)); win.orderFrontRegardless()
     }
 
     func run() {
-        build()
-        let art = Dictionary(uniqueKeysWithValues: order.map { ($0, Sculptor.sculpt(image($0))) })
+        guard let painter = Painter.shared else { print("没有 Metal"); exit(1) }
+        build(); play(Dictionary(uniqueKeysWithValues: order.map { ($0, Art(image($0), painter)) })); plan.sort { $0.at < $1.at }
         Task { @MainActor in
-            do {
-                try await Task.sleep(for: .seconds(0.5))
-                let c = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-                guard let w = c.windows.first(where: { $0.windowID == CGWindowID(win.windowNumber) }) else { print("找不到窗口"); exit(1) }
-                let conf = SCStreamConfiguration(); conf.width = 1440; conf.height = 810; conf.showsCursor = false
-                conf.minimumFrameInterval = CMTime(value: 1, timescale: 60); conf.ignoreShadowsSingleWindow = true
-                let s = SCStream(filter: SCContentFilter(desktopIndependentWindow: w), configuration: conf, delegate: nil)
-                let r = SCRecordingOutputConfiguration(); r.outputURL = out; r.videoCodecType = .h264; r.outputFileType = .mp4
-                try s.addRecordingOutput(SCRecordingOutput(configuration: r, delegate: self))
-                try await s.startCapture(); stream = s
-                play(art)
-            } catch { print("录制失败", error); exit(1) }
+            do { try await shoot(); print("已保存", out.path); exit(0) } catch { print("录制失败", error); exit(1) }
         }
+    }
+
+    @MainActor private func shoot() async throws {
+        try await Task.sleep(for: .seconds(0.5))
+        let all = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false), id = CGWindowID(win.windowNumber)
+        guard let w = all.windows.first(where: { $0.windowID == id }) else { throw CocoaError(.featureUnsupported) }
+        let wide = Int(Film.W * 2), high = Int(Film.H * 2), below = Int(Film.strip * 2), filter = SCContentFilter(desktopIndependentWindow: w), conf = SCStreamConfiguration()
+        conf.width = wide; conf.height = high + below; conf.showsCursor = false; conf.ignoreShadowsSingleWindow = true; conf.colorSpaceName = CGColorSpace.sRGB
+        try? FileManager.default.removeItem(at: out)
+        let writer = try AVAssetWriter(url: out, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: wide, AVVideoHeightKey: high, AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 24_000_000]])
+        let feed = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: wide, kCVPixelBufferHeightKey as String: high])
+        writer.add(input); guard writer.startWriting() else { throw writer.error! }; writer.startSession(atSourceTime: .zero)
+        for i in 0..<Int(length * Double(Film.fps)) {
+            clock = Double(i) / Double(Film.fps); let grey = i % 5 * 255 / 4
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            while let p = plan.first, p.at <= clock { plan.removeFirst(); p.run() }
+            for m in moves { m.step(Double(Motion.ease(clock, m.from, m.to))) }
+            moves.removeAll { $0.to <= clock }
+            for a in acts { a.advance(1 / Double(Film.fps)) }
+            mark.backgroundColor = CGColor(gray: CGFloat(grey) / 255, alpha: 1)
+            CATransaction.commit(); CATransaction.flush()
+
+            var shot: CGImage
+            repeat { shot = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: conf) } while abs(Film.grey(shot, below) - grey) > 20
+            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
+            var b: CVPixelBuffer?; CVPixelBufferPoolCreatePixelBuffer(nil, feed.pixelBufferPool!, &b); CVPixelBufferLockBaseAddress(b!, [])
+            let c = CGContext(data: CVPixelBufferGetBaseAddress(b!), width: wide, height: high, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(b!), space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
+            c.draw(shot, in: CGRect(x: 0, y: -below, width: wide, height: high + below)); CVPixelBufferUnlockBaseAddress(b!, [])
+            guard feed.append(b!, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: CMTimeScale(Film.fps))) else { throw writer.error! }
+        }
+        input.markAsFinished(); await writer.finishWriting()
+    }
+    /// 最下面那一条的灰度
+    private static func grey(_ i: CGImage, _ below: Int) -> Int {
+        var p: UInt8 = 0
+        CGContext(data: &p, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!.draw(i.cropping(to: CGRect(x: i.width / 2, y: i.height - below / 2, width: 1, height: 1))!, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return Int(p)
     }
 
     /// 推近到某个图标；nil 回到全景
     func zoom(_ n: String?, _ d: Double) {
-        CATransaction.begin(); CATransaction.setAnimationDuration(d); CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
+        let l = set.layer!, was = camera; var goal = SIMD3<Double>(1, 0, 0)
         if let n {
-            let k: CGFloat = 2.6, f = frame(n), l = set.layer!, m = CGPoint(x: l.bounds.width * l.anchorPoint.x, y: l.bounds.height * l.anchorPoint.y)
+            let k: CGFloat = 2.6, f = frame(n), m = CGPoint(x: l.bounds.width * l.anchorPoint.x, y: l.bounds.height * l.anchorPoint.y)
             // 让图标落在画面中间偏下
             let x = min(max(f.midX, Film.W / 2 / k), Film.W - Film.W / 2 / k)
-            l.sublayerTransform = CATransform3DScale(CATransform3DMakeTranslation(Film.W / 2 - m.x - (x - m.x) * k, 150 - m.y - (f.midY - m.y) * k, 0), k, k, 1)
-        } else { set.layer!.sublayerTransform = CATransform3DIdentity }
-        CATransaction.commit()
+            goal = SIMD3(k, Film.W / 2 - m.x - (x - m.x) * k, 150 - m.y - (f.midY - m.y) * k)
+        }
+        animate(d) { [self] k in camera = was + (goal - was) * k; l.sublayerTransform = CATransform3DScale(CATransform3DMakeTranslation(camera.y, camera.z, 0), camera.x, camera.x, 1) }
     }
 
+    /// 用正式的代码在模拟的 Dock 上演
+    func act(_ n: String, _ art: Art, status: String? = nil, tone: Intro.Tone = .idle, mood: Mood = Mood(), zoom: CGFloat = 1, from: CGPoint? = nil) -> Act {
+        let id = url(n).flatMap { Bundle(url: $0)?.bundleIdentifier } ?? "trash", o = CGPoint(x: win.frame.minX, y: win.frame.minY + Film.strip)
+        let item = DockItem(element: AXUIElementCreateSystemWide(), title: n, subrole: n == "Trash" ? "AXTrashDockItem" : "", url: url(n), badge: nil, fixedFrame: frame(n).offsetBy(dx: o.x, dy: o.y))
+        let how = (Intros.load(Bundle.main.url(forResource: "acts", withExtension: "json"))[id] ?? "").split(separator: " ").map(String.init)
+        let cast = Cast(art, kind: how.first.flatMap(Kind.init), props: Array(how.dropFirst()), asleep: mood.asleep, dark: false, Painter.shared!)
+        let a = Act(item, cast, Intro(name: n, line: Intros.load(Intros.builtin)[id] ?? "", status: status, tone: tone, mood: mood), in: set, origin: o, scale: 2 * zoom, dark: false, painter: Painter.shared!,
+                    from: from.map { CGPoint(x: o.x + $0.x, y: o.y + $0.y) }, pointer: { [self] in CGPoint(x: o.x + pointer.position.x, y: o.y + pointer.position.y) })
+        a.enter(byHand: true); acts.append(a); return a
+    }
+    func end(_ a: Act?) { a?.exit { [self] in acts.removeAll { $0 === a } } }
+
     /// 平时的样子：划过不动，停下来轻轻动一下，来回划它会跟着动。返回下一段的开始时间
-    func warmup(_ art: [String: Sculpture], at t: Double) -> Double {
+    func warmup(_ art: [String: Art], at t: Double) -> Double {
         let y = frame("Slack").midY - 8, sweep = frame("Gmail").midX
-        func glide(_ x: CGFloat, _ d: Double) {
-            CATransaction.begin(); CATransaction.setAnimationDuration(d); CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
-            pointer.position = CGPoint(x: x, y: y); CATransaction.commit()
-        }
         after(t) { self.say(self.sub, ""); self.say(self.caption, T("划过，不打扰", "Pass by and they stay quiet")); self.pointer.position = CGPoint(x: self.frame("Finder").midX, y: y) }
-        after(t + 0.5) { glide(sweep, 1.5) }
+        after(t + 0.5) { self.glide(CGPoint(x: sweep, y: y), 1.5) }
         var now = t + 2.4
-        for (i, n) in ["DeepSeek", "Claude", "Finder"].enumerated() {
-            let f = frame(n), at = now, u = url(n)
+        for (i, n) in ["DeepSeek", "Gmail", "Slack", "Finder"].enumerated() {
+            let f = frame(n), at = now, last = i == 3
             var act: Act?
             after(at) {
                 if i == 0 { self.say(self.caption, T("停下，轻轻动一下", "Pause and they stir")) }
-                if i == 2 { self.say(self.caption, T("来回划，它跟着你", "Move around and they follow")) }
-                glide(f.midX - 4, 0.45); self.zoom(n, 0.45)
+                if last { self.say(self.caption, T("来回划，它跟着你", "Move around and they follow")) }
+                self.glide(CGPoint(x: f.midX - 4, y: y), 0.45); self.zoom(n, 0.45)
             }
-            after(at + 0.5) {
-                CATransaction.begin(); CATransaction.setDisableActions(true)
-                act = Act(item: DockItem(element: AXUIElementCreateSystemWide(), title: n, subrole: "", url: u, badge: nil, fixedFrame: f), art: art[n]!, intro: Intro(name: n, line: "", status: nil, tone: .idle, mood: Mood()),
-                          in: self.set, frame: CGRect(x: 0, y: 0, width: Film.W, height: Film.H), scale: 2, mode: .nudge,
-                          from: self.win.convertPoint(toScreen: CGPoint(x: f.minX, y: y)), pointer: {
-                              return self.win.convertPoint(toScreen: self.pointer.presentation()?.position ?? self.pointer.position) })
-                act!.enter(); CATransaction.commit()
-            }
-            let hold = i == 2 ? 2.6 : 1.3
-            if i == 2 { for (k, x) in [16.0, -18, 16, -6].enumerated() { after(at + 1.0 + Double(k) * 0.42) { act?.wake(); glide(f.midX + x, 0.38) } } }
-            after(at + 0.5 + hold) { act?.exit {}; act = nil }
-            now = at + 0.7 + hold
+            after(at + 0.5) { act = self.act(n, art[n]!, zoom: 2.6, from: CGPoint(x: f.minX, y: y)) }
+            let hold = last ? 2.6 : 1.2
+            if last { for (k, x) in [16.0, -18, 16, -6].enumerated() { after(at + 1.0 + Double(k) * 0.42) { act?.wake(); self.glide(CGPoint(x: f.midX + x, y: y), 0.38) } } }
+            after(at + 0.5 + hold) { self.end(act) }
+            now = at + 0.65 + hold
         }
         after(now) { self.zoom(nil, 0.5) }
         return now + 0.5
     }
 
-    func play(_ art: [String: Sculpture]) {
+    func play(_ art: [String: Art]) {
         after(0.2) { self.say(self.caption, T("亮相", "Liangxiang")); self.say(self.sub, T("让 Dock 图标跳出来，演给你看", "Your Dock icons, putting on a show")) }
         var t = warmup(art, at: 2.1)
-        let lines = Intros.load(Intros.builtin)
-        for (i, s) in scenes.enumerated() {
-            let f = frame(s.app), u = url(s.app)
+        for (i, s) in takes.enumerated() {
+            let f = frame(s.app)
             after(t) {
                 if i == 0 { self.say(self.sub, "") }
                 self.say(self.caption, s.caption)
-                CATransaction.begin(); CATransaction.setAnimationDuration(0.5)
-                CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.4, 0, 0.1, 1))
-                self.pointer.position = CGPoint(x: f.midX + 8, y: f.midY - 8)
-                CATransaction.commit()
+                self.glide(CGPoint(x: f.midX + 6, y: f.midY - 8), 0.45)
             }
             var act: Act?
-            after(t + 0.65) {
-                let item = DockItem(element: AXUIElementCreateSystemWide(), title: s.app, subrole: s.app == "Trash" ? "AXTrashDockItem" : "", url: u, badge: nil, fixedFrame: f)
-                let id = u.flatMap { Bundle(url: $0)?.bundleIdentifier } ?? "trash"
-                CATransaction.begin(); CATransaction.setDisableActions(true)
-                act = Act(item: item, art: art[s.app]!, intro: Intro(name: s.app, line: lines[id] ?? "", status: s.status, tone: s.tone, mood: s.mood),
-                          in: self.set, frame: CGRect(x: 0, y: 0, width: Film.W, height: Film.H), scale: 2)
-                act!.enter(); CATransaction.commit()
-            }
-            after(t + 0.65 + s.hold) { act?.exit {} }
-            t += s.hold + 0.75
+            // 第一场演全过程：先动一下，蹲下，再跳
+            let wait = i == 0 ? 0.9 : 0.25
+            after(t + 0.45) { act = self.act(s.app, art[s.app]!, status: s.status, tone: s.tone, mood: s.mood, from: CGPoint(x: f.maxX, y: f.midY)) }
+            after(t + 0.45 + wait - 0.25) { act?.brace(true) }
+            after(t + 0.45 + wait) { act?.launch() }
+            after(t + 0.45 + wait + s.hold) { self.end(act) }
+            t += s.hold + wait + 0.95
         }
         after(t + 0.3) {
             self.say(self.caption, T("亮相 · 开源", "Liangxiang · Open source")); self.say(self.sub, "github.com/starding/liangxiang")
-            CATransaction.begin(); CATransaction.setAnimationDuration(0.6); self.pointer.position = CGPoint(x: 600, y: 170); CATransaction.commit()
+            self.glide(CGPoint(x: Film.W - 60, y: 170), 0.6)
         }
-        after(t + 2.8) { Task { try? await self.stream?.stopCapture() } }
+        length = t + 2.8
     }
-    func recordingOutputDidFinishRecording(_ r: SCRecordingOutput) { print("已保存", out.path); exit(0) }
-    func recordingOutput(_ r: SCRecordingOutput, didFailWithError e: Error) { print("录制失败", e); exit(1) }
 }

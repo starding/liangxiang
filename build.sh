@@ -4,7 +4,7 @@ set -e
 cd "${0:A:h}"
 A="build/Liangxiang.app/Contents"
 rm -rf build && mkdir -p "$A/MacOS" "$A/Resources"
-swiftc -O -swift-version 5 -target $(uname -m)-apple-macos14.0 Sources/*.swift -o "$A/MacOS/Liangxiang"
+swiftc -O -wmo -swift-version 5 -target $(uname -m)-apple-macos14.0 Sources/*.swift -o "$A/MacOS/Liangxiang"
 cp intros.json intros.en.json acts.json "$A/Resources/"
 [ -f AppIcon.icns ] && cp AppIcon.icns "$A/Resources/"
 cat > "$A/Info.plist" <<P
@@ -17,7 +17,7 @@ cat > "$A/Info.plist" <<P
 <key>CFBundleExecutable</key><string>Liangxiang</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.1</string>
+<key>CFBundleShortVersionString</key><string>1.2</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>

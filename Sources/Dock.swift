@@ -1,14 +1,22 @@
 import AppKit
 import ApplicationServices
 
-struct DockItem {
+struct DockItem: Equatable {
     let element: AXUIElement
     let title: String
     let subrole: String
     let url: URL?
     let badge: String?
-    var fixedFrame: CGRect? = nil   // 仅供 --play 预览
+    var fixedFrame: CGRect? = nil   // 演示时图标不在真实的 Dock 里，位置由调用方给
     var frame: CGRect { fixedFrame ?? Dock.frame(element) }
+    /// 有图标可以拿来演的。分隔线、最小化的窗口、网址都没有
+    var plays: Bool { !title.isEmpty && ["AXApplicationDockItem", "AXFolderDockItem", "AXDocumentDockItem", "AXTrashDockItem"].contains(subrole) }
+    static func == (a: DockItem, b: DockItem) -> Bool { CFEqual(a.element, b.element) }
+}
+
+extension CGRect {
+    /// 指针还算不算停在这个图标上，边上放宽一点
+    func holds(_ p: CGPoint) -> Bool { insetBy(dx: -6, dy: -12).contains(p) }
 }
 
 final class Dock {

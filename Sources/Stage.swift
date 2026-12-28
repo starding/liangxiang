@@ -1,30 +1,5 @@
 import AppKit
-import SwiftUI
-
-struct Card: View {
-    let intro: Intro
-    @Environment(\.colorScheme) var scheme
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(intro.name).font(.system(size: 15, weight: .semibold))
-            if !intro.line.isEmpty { Text(intro.line).font(.system(size: 13)).lineSpacing(2).fixedSize(horizontal: false, vertical: true) }
-            if let s = intro.status {
-                HStack(spacing: 5) {
-                    Circle().fill(color).frame(width: 6, height: 6)
-                    Text(s).font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
-                }.padding(.top, 2)
-            }
-        }
-        .frame(width: wraps ? 230 : nil, alignment: .leading)
-        .fixedSize()
-        .padding(.horizontal, 16).padding(.vertical, 13)
-        .frame(minWidth: 150, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(scheme == .dark ? Color(white: 0.15) : .white))
-    }
-    /// 先定宽度再量高度，否则两行文字会按一行计算
-    var wraps: Bool { (intro.line as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width > 228 }
-    var color: Color { switch intro.tone { case .running: .green; case .alert: .orange; case .idle: .gray } }
-}
+import QuartzCore
 
 final class StagePanel: NSPanel {
     init() {
@@ -40,316 +15,203 @@ final class StagePanel: NSPanel {
     override var canBecomeKey: Bool { false }
 }
 
-/// 两档动作：原位动一下、完整表演
+/// 两档动作：图标里轻轻动、跳出来完整表演
 enum Mode { case nudge, full }
 
-/// 一个图标的一次出场。
-final class Act {
-    static let size: CGFloat = 116, depth: CGFloat = 11
-    let item: DockItem, mode: Mode
-    private let layer = CALayer(), actor = CALayer(), flex = CATransformLayer(), body = CATransformLayer()
-    private let tile = CALayer()
-    private let shade = CAGradientLayer()
-    private let card: NSHostingView<Card>
-    private let home: CGPoint, peak: CGPoint, homeScale: CGFloat
-    private let motion: Motion
-    private let props: Props
-    private var partLayers: [(CATransformLayer, CGPoint)] = []
-    private let art: Sculpture, scale: CGFloat, floor: CGFloat, span: ClosedRange<CGFloat>, names: [String]
+/// 一个图标的一次出场：每一帧问 Show 要画面，放到图标上，跟着 Dock 走
+final class Act: NSObject {
+    /// Dock 滑动时读到的图标位置比屏幕上晚一点，按速度往前补这么多帧
+    private static let lead = 0.5
+    let item: DockItem, intro: Intro
+    /// 指针离开了图标
+    var onLeave: (() -> Void)?
+    private(set) var mode = Mode.nudge
+    private let show: Show, painter: Painter, canvas: CAMetalLayer, view: NSView, scale: CGFloat, dark: Bool
+    private let origin: CGPoint, pointer: () -> CGPoint
     private let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    // 平时的小动作：逐帧跟着鼠标算
-    private let view: NSView, from: CGPoint?, pointer: () -> CGPoint
-    private var spirit: Spirit?, link: CADisplayLink?, moves: Any?, clock = 0.0, seen: SIMD2<Float>?
-    private var centre = CGPoint.zero, width: CGFloat = 1, leaving: Date?, spot = CGRect.zero, done: (() -> Void)?
+    private var card: Card?, plate: CALayer?, link: CADisplayLink?, moves: Any?, done: (() -> Void)?
+    private var clock = 0.0, up = 0.0, gone: Double?, spot: CGRect, idle = false, live = false
+    private let known: Bool
 
-    init(item: DockItem, art: Sculpture, intro: Intro, in view: NSView, frame: CGRect, scale: CGFloat, mode: Mode = .full,
-         from: CGPoint? = nil, pointer: @escaping () -> CGPoint = { NSEvent.mouseLocation }) {
-        self.view = view; self.from = from; self.pointer = pointer
-        self.mode = mode; self.item = item; self.art = art
-        self.scale = scale
-        let o = frame.origin
-        let f = item.frame.offsetBy(dx: -o.x, dy: -o.y), W = frame.width, H = frame.height
-        let icon = Act.iconRect(f, W: W)
-        home = CGPoint(x: icon.midX, y: icon.midY)
-        homeScale = icon.width / Act.size
-        spot = item.frame
-
-        card = NSHostingView(rootView: Card(intro: intro))
-        let cs = card.fittingSize
-        var c: CGPoint
-        switch Act.edge(f, W: W) {
-        case .left: c = CGPoint(x: f.maxX + 8, y: f.midY - cs.height/2)
-        case .right: c = CGPoint(x: f.minX - 8 - cs.width, y: f.midY - cs.height/2)
-        case .bottom: c = CGPoint(x: f.midX - cs.width/2, y: f.maxY + 4)
-        }
-        c.x = min(max(c.x, 10), W - cs.width - 10)
-        c.y = min(max(c.y, 10), H - cs.height - Act.size - 20)
-        card.frame = CGRect(origin: c, size: cs)
-        let px = Act.edge(f, W: W) == .bottom ? min(max(home.x, c.x + 40), c.x + cs.width - 40) : c.x + cs.width/2
-        switch mode {
-        case .nudge: peak = home
-        case .full: peak = CGPoint(x: px, y: c.y + cs.height + Act.size * (0.5 - art.foot) - 2)
-        }
-        floor = c.y + cs.height; span = c.x...(c.x + cs.width)
-        let act = Intros.act(item)
-        names = act.props
-        var kind = act.kind ?? art.move.kind
-        if art.parts.isEmpty, [.burst, .grow, .steps].contains(kind) { kind = .plain }   // 拆不开就蹦跳
-        motion = Motion(home: CGPoint(x: home.x - peak.x, y: home.y - peak.y), homeSize: homeScale, kind: kind, mood: intro.mood,
-                        side: item.title.unicodeScalars.reduce(0) { $0 + Int($1.value) } % 2 == 0 ? 1 : -1)
-        props = Props(dark: NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua, scale: scale)
-
-        view.layer!.addSublayer(layer)
-        layer.frame = view.bounds
-        // 图形出去后盖住 Dock 里的原图标，避免同时看到两个
-        tile.contents = mode == .nudge ? nil : art.emptyTile
-        tile.frame = icon; tile.contentsGravity = .resize; tile.minificationFilter = .trilinear
-        if let b = item.badge, !b.isEmpty {     // 给右上角的角标留个口子
-            let u = icon.width / 39, r = 7.7 * u, w = 2*r + CGFloat(b.count - 1) * 6 * u
-            let target = mode == .nudge ? layer : tile, q = mode == .nudge ? home : CGPoint(x: icon.width/2, y: icon.height/2)
-            let path = CGMutablePath(); path.addRect(target.bounds)
-            path.addPath(CGPath(roundedRect: CGRect(x: q.x + 11.5*u + r - w, y: q.y + 10.5*u - r, width: w, height: 2*r), cornerWidth: r, cornerHeight: r, transform: nil))
-            let m = CAShapeLayer(); m.path = path; m.fillRule = .evenOdd; target.mask = m
-        }
-        layer.addSublayer(tile)
-        if mode != .nudge { view.addSubview(card) }
-        card.wantsLayer = true
-        card.layer!.masksToBounds = false
-        card.layer!.shadowColor = .black; card.layer!.shadowOpacity = 0.28; card.layer!.shadowRadius = 14; card.layer!.shadowOffset = CGSize(width: 0, height: -5)
-
-        // 出场的图形要在卡片前面
-        actor.zPosition = 500; layer.zPosition = 10
-        shade.type = .radial
-        shade.colors = [NSColor.black.withAlphaComponent(0.34).cgColor, NSColor.clear.cgColor]
-        shade.startPoint = CGPoint(x: 0.5, y: 0.5); shade.endPoint = CGPoint(x: 1, y: 1)
-        shade.bounds = CGRect(x: 0, y: 0, width: 74, height: 11)
-        shade.position = CGPoint(x: peak.x, y: c.y + cs.height - 6)
-        if mode == .full { layer.addSublayer(shade) }
-
-        actor.bounds = CGRect(x: 0, y: 0, width: Act.size, height: Act.size)
-        actor.position = peak
-        var p = CATransform3DIdentity; p.m34 = -1 / 520
-        actor.sublayerTransform = p
-        flex.anchorPoint = CGPoint(x: 0.5, y: art.foot)   // 以脚底为支点压扁、倾斜
-        for t in [flex, body] { t.frame = actor.bounds }
-        actor.addSublayer(flex); flex.addSublayer(body)
-        if [.burst, .grow, .steps].contains(motion.kind) {
-            for q in art.parts {
-                let g = CATransformLayer()
-                let a = CGPoint(x: q.box.midX, y: motion.kind == .burst ? q.box.midY : q.box.minY)   // 长高时以底部为支点
-                g.anchorPoint = a; g.frame = actor.bounds
-                extrude(g, q.front, q.side, 8); body.addSublayer(g)
-                partLayers.append((g, CGPoint(x: (a.x - 0.5) * Act.size, y: (a.y - 0.5) * Act.size)))
-            }
-        } else { extrude(body, art.front, art.side, 14) }
-        props.layer.frame = view.bounds; props.layer.zPosition = 400
-        layer.addSublayer(props.layer)
-        if mode == .full { layer.addSublayer(actor) }
+    /// origin 是 view 左下角在屏幕上的位置；plate 是图标原图，图标不在真实 Dock 里时由自己画出来
+    init(_ item: DockItem, _ cast: Cast, _ intro: Intro, news: Int = 0, in view: NSView, origin: CGPoint, scale: CGFloat, dark: Bool, painter: Painter,
+         plate image: CGImage? = nil, from: CGPoint? = nil, pointer: @escaping () -> CGPoint = { NSEvent.mouseLocation }) {
+        self.item = item; self.intro = intro; self.view = view; self.origin = origin; self.scale = scale; self.dark = dark; self.painter = painter; self.pointer = pointer
+        spot = item.frame; known = Look.known(item)
+        let icon = Act.iconRect(spot.offsetBy(dx: -origin.x, dy: -origin.y)), p = from.map { SIMD2(Float(($0.x - origin.x - icon.midX) / icon.width), Float(($0.y - origin.y - icon.midY) / icon.width)) }
+        show = Show(cast, mood: intro.mood, news: news, side: item.title.unicodeScalars.reduce(0) { $0 + Int($1.value) } % 2 == 0 ? 1 : -1,
+                    icon: icon, badge: item.badge?.count ?? 0, scale: scale, from: p ?? SIMD2(0, 0.4))
+        canvas = painter.layer(scale: scale); canvas.zPosition = 10
+        super.init()
+        show.covers = known
+        if let image { let l = CALayer(); l.contents = image; l.minificationFilter = .trilinear; l.frame = icon; view.layer!.addSublayer(l); plate = l }
+        view.layer!.addSublayer(canvas)
+        cover(around: icon)
     }
 
-    private func extrude(_ t: CATransformLayer, _ front: CGImage, _ side: CGImage, _ steps: Int) {
-        for i in 0...steps {
-            let l = CALayer(); l.frame = actor.bounds
-            l.contents = (i == 0 || i == steps) ? front : side
-            l.contentsScale = scale; l.minificationFilter = .trilinear; l.allowsEdgeAntialiasing = true
-            l.zPosition = -Act.depth/2 + Act.depth * CGFloat(i) / CGFloat(steps)
-            t.addSublayer(l)
-        }
-    }
+    // MARK: 摆放
 
-    enum Edge { case left, right, bottom }
-    static func edge(_ f: CGRect, W: CGFloat) -> Edge {
-        guard f.midY > 90 else { return .bottom }
-        return f.midX < W/2 ? .left : .right
-    }
     /// Dock 项的区域四周有留白，图标在正中，边长比短边小 2，并对齐到整点（和真实截图逐像素比对得出）
-    static func iconRect(_ f: CGRect, W: CGFloat) -> CGRect {
+    static func iconRect(_ f: CGRect) -> CGRect {
         let s = (min(f.width, f.height) - 2).rounded()
         return CGRect(x: f.minX.rounded() + ((f.width.rounded() - s) / 2).rounded(.down), y: f.maxY.rounded() - ((f.height.rounded() - s) / 2).rounded(.down) - s, width: s, height: s)
     }
 
-    /// 把姿态函数采样成一组关键帧
-    private func play(_ duration: Double, delay: Double = 0, loop: Bool = false, withCard: Bool = true, _ key: String, _ pose: (Double) -> Pose) {
-        let n = Int(duration * 90), ps = (0...n).map { pose(duration * Double($0) / Double(n)) }
-        func add(_ l: CALayer, _ path: String, _ v: [Any]) {
-            let a = CAKeyframeAnimation(keyPath: path); a.values = v; a.duration = duration; a.calculationMode = .linear
-            if delay > 0 { a.beginTime = CACurrentMediaTime() + delay }
-            if loop { a.repeatCount = .infinity } else { a.fillMode = .forwards; a.isRemovedOnCompletion = false }
-            l.add(a, forKey: key + path)
-        }
-        add(actor, "position", ps.map { NSValue(point: CGPoint(x: peak.x + $0.x, y: peak.y + $0.y)) })
-        add(actor, "transform.scale", ps.map { $0.size })
-        add(flex, "transform", ps.map { NSValue(caTransform3D: CATransform3DRotate(CATransform3DMakeScale($0.sx, $0.sy, 1), $0.lean, 0, 0, 1)) })
-        add(body, "transform", ps.map { NSValue(caTransform3D: CATransform3DRotate(CATransform3DMakeRotation($0.turn, 0, 1, 0), $0.wheel, 0, 0, 1)) })
-        if withCard {
-            add(card.layer!, "transform.translation.y", ps.map { $0.card })
-            add(shade, "opacity", ps.map { max(0, 1 - abs($0.y - $0.card) / 45) })
-        }
+    /// 画布只有用到的那么大
+    private func cover(_ r: CGRect) {
+        let r = r.integral; guard r != canvas.frame else { return }
+        canvas.frame = r; canvas.drawableSize = CGSize(width: r.width * scale, height: r.height * scale); show.origin = r.origin
     }
-    private func fade(_ l: CALayer, _ from: Float, _ to: Float, _ d: Double, delay: Double = 0) {
-        let a = CABasicAnimation(keyPath: "opacity"); a.fromValue = from; a.toValue = to; a.duration = d
-        a.beginTime = CACurrentMediaTime() + delay; a.fillMode = .both; a.isRemovedOnCompletion = false
-        l.add(a, forKey: "fade")
+    private func cover(around icon: CGRect) { cover(icon.insetBy(dx: -icon.width * 0.36, dy: -icon.width * 0.36)) }
+
+    /// 卡片贴着图标，图形站在卡片上。返回场地和要用到的范围
+    private func stand(_ card: Card, _ f: CGRect, toward side: CGPoint) -> (Ground, CGRect) {
+        let b = view.bounds, s = card.frame.size, relief = show.cast.art.relief, icon = show.icon
+        var c = side.x == 0 ? CGPoint(x: f.maxX + 8, y: f.midY - s.height/2) : side.x == 1 ? CGPoint(x: f.minX - 8 - s.width, y: f.midY - s.height/2) : CGPoint(x: f.midX - s.width/2, y: f.maxY + 4)
+        c.x = min(max(c.x, 10), b.width - s.width - 10).rounded(); c.y = min(max(c.y, 10), b.height - s.height - 200).rounded()
+        card.setFrameOrigin(c); card.pivot = CGPoint(x: min(max(icon.midX - c.x, 0), s.width), y: min(max(icon.midY - c.y, 0), s.height))      // 从图标那边长出来
+        // 站在卡片正中。图标挨着屏幕边时，往里让一点，两边的道具和分身才不会被切掉
+        let floor = c.y + s.height, reach: CGFloat = show.cast.kind == .clones ? 124 : show.cast.tokens.isEmpty ? 0 : 104
+        let peak = CGPoint(x: min(max(c.x + s.width/2, reach), b.width - reach), y: floor + CGFloat(Show.size * (relief.rim - relief.foot)) - 1)
+        // 头顶的道具、两边的分身、抖落的灰、落在卡片上的珠子，直到屏幕边缘（Dock 滑走时图形会追过去）
+        let all = [CGRect(x: peak.x - 128, y: floor - 24, width: 256, height: peak.y - floor + 160), CGRect(x: icon.midX - 92, y: icon.minY - 14, width: 184, height: 110),
+                   CGRect(x: c.x, y: floor - 10, width: s.width, height: 60), CGRect(x: side.x == 0 ? 0 : side.x == 1 ? b.width - 1 : icon.midX, y: side.y == 0 ? 0 : icon.midY, width: 1, height: 1)]
+        return (Ground(peak: peak, floor: floor, span: c.x...(c.x + s.width)), all.dropFirst().reduce(all[0]) { $0.union($1) }.intersection(b))
     }
 
-    private func playParts(_ d: Double, _ f: (Int, CGPoint, Double) -> PartPose) {
-        for (i, (l, o)) in partLayers.enumerated() {
-            let n = Int(d * 90)
-            let a = CAKeyframeAnimation(keyPath: "transform"); a.duration = d; a.calculationMode = .linear
-            a.values = (0...n).map { k in
-                let q = f(i, o, d * Double(k) / Double(n))
-                return NSValue(caTransform3D: CATransform3DScale(CATransform3DRotate(CATransform3DMakeTranslation(q.x, q.y, q.z), q.spin, 0, 0, 1), q.sx, q.sy, 1))
-            }
-            l.add(a, forKey: "part")
-        }
+    // MARK: 演
+
+    /// 图标里轻轻动。byHand：不跟着屏幕刷新走，由调用方一步一步往前推，录演示时用
+    func enter(byHand: Bool = false) {
+        guard !calm else { return }
+        live = true; if byHand { return }
+        link = view.displayLink(target: self, selector: #selector(tick)); link!.add(to: .main, forMode: .common)
+        // 停稳后不再刷新，鼠标再动才醒
+        moves = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in self?.wake() }
     }
 
-    func enter() {
-        if item.fixedFrame == nil || mode == .nudge {
-            link = view.displayLink(target: self, selector: #selector(tick)); link!.add(to: .main, forMode: .common)
-        }
-        switch mode {
-        case .nudge:
-            guard !calm else { layer.isHidden = true; link?.invalidate(); link = nil; return }
-            let f = tile.frame, w = view.convert(CGPoint.zero, to: nil), o = view.window?.frame.origin ?? .zero
-            centre = CGPoint(x: f.midX + w.x + o.x, y: f.midY + w.y + o.y); width = f.width
-            spirit = Spirit(art.puppet, from: from.map(local) ?? SIMD2(0, 0.4))
-            tile.isHidden = true    // 第一帧核对过位置再露面
-            // 停稳后不再刷新，鼠标再动才醒
-            moves = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in self?.wake() }
-            return
-        case .full: break
-        }
-        fade(card.layer!, 0, 1, 0.16, delay: calm ? 0 : 0.2)
-        guard !calm else { fade(actor, 0, 1, 0.2); return }
-        play(Motion.entry, "in", motion.enter)
-        // 越忙节奏越快
-        let mood = motion.mood, pace = 1 + min(mood.load, 1.5)
-        play(Motion.loop / pace, delay: Motion.entry, loop: true, "idle") { self.motion.idle($0 * pace) }
-        playParts(Motion.entry) { self.motion.part($0, self.partLayers.count, at: $1, $2) }
-        let top = CGPoint(x: peak.x, y: peak.y + Act.size * 0.3)
-        if motion.kind == .clones { props.clones(art.front, size: Act.size, center: peak, foot: art.foot) }
-        if motion.kind == .spout { props.spout(from: top) }
-        props.chips(names, tint: art.accent, center: peak, swallow: motion.kind == .swallow)
-        if mood.alerts > 0 { props.beads(mood.alerts, from: peak, floor: floor, range: span) }
-        if mood.dusty { props.dust(from: home) }
-        if mood.load > 0.5 { props.steam(from: top, load: mood.load) }
-        if mood.asleep { props.snore(from: top, side: motion.side) }
-    }
+    func brace(_ on: Bool) { show.brace(on); if on { wake() } }
 
-    private func local(_ p: CGPoint) -> SIMD2<Float> { SIMD2(Float((p.x - centre.x) / width), Float((centre.y - p.y) / width)) }
-
-    /// Dock 滑动、放大或重排时图标会挪位置。挪得快就先让开，露出真图标；停下来再对准盖上。
-    private func follow() -> Bool {
-        let f = item.frame
-        let jump = max(abs(f.minX - spot.minX), abs(f.minY - spot.minY), abs(f.width - spot.width), abs(f.height - spot.height))
-        guard jump > 0 else { return true }
-        spot = f
-        let s = view.window?.frame.origin ?? .zero, o = Act.iconRect(f.offsetBy(dx: -s.x, dy: -s.y), W: view.bounds.width), k = o.width / width
-        centre = CGPoint(x: o.midX + s.x, y: o.midY + s.y)
-        layer.setAffineTransform(CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: (o.midX - home.x) + (home.x - layer.bounds.midX) * (1 - k), ty: (o.midY - home.y) + (home.y - layer.bounds.midY) * (1 - k)))
-        return jump < 1.5
-    }
-
-    @objc private func tick(_ l: CADisplayLink) {
-        guard let s = spirit else {     // 完整表演：原图标一挪就不再盖着它
-            if item.frame != spot { CATransaction.begin(); CATransaction.setDisableActions(true); tile.isHidden = true; CATransaction.commit() }
-            return
-        }
-        let dt = Float(min(max(l.targetTimestamp - clock, 1/240), 1/30)); clock = l.targetTimestamp
-        let p = leaving == nil ? local(pointer()) : nil
-        s.step(dt / 2, pointer: p.map { (($0 + (seen ?? $0)) / 2) }); s.step(dt / 2, pointer: p); seen = p
-        let rest = s.settled
+    /// 从图标里跳出来
+    func launch() {
+        guard mode == .nudge else { return }
+        mode = .full
+        let f = spot.offsetBy(dx: -origin.x, dy: -origin.y), side = f.midY <= 90 ? CGPoint(x: 0.5, y: 0) : CGPoint(x: f.midX < view.bounds.width / 2 ? 0 : 1, y: 0.5)
+        let c = Card(intro, dark: dark), (ground, area) = stand(c, f, toward: side)
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        let placed = follow()
-        if !rest || tile.contents == nil { tile.contents = s.image() }
-        tile.isHidden = !placed || (rest && s.neutral)
+        view.addSubview(c); card = c; cover(area)
+        if calm {       // 不要动效：站在那里淡入
+            show.covers = false; show.appear(on: ground); paint(0); c.pose(9)
+            for l in [canvas, c.layer!] { fade(l, 0, 1, 0.2) }
+        } else { show.launch(on: ground); paint(0); wake() }
         CATransaction.commit()
-        // 还盖着的时候（眼睛正看着鼠标）不能睡，否则 Dock 滑走时会落在原地
-        if let e = leaving { if rest || e < Date() || !placed { finish() } } else if rest && s.neutral { l.isPaused = true }
-    }
-
-    func wake() { link?.isPaused = false }
-
-    private func finish() {
-        link?.invalidate(); link = nil; spirit = nil
-        if let m = moves { NSEvent.removeMonitor(m); moves = nil }
-        layer.removeFromSuperlayer(); let d = done; done = nil; d?()
     }
 
     /// now：点击时立刻让开；平时鼠标离开后把动作收完
     func exit(now: Bool = false, done: @escaping () -> Void) {
-        if mode == .nudge {
-            self.done = done
-            if now || link == nil { finish() } else if leaving == nil { leaving = Date() + 0.3; link!.isPaused = false }
-            return
-        }
-        let done = { [self] in link?.invalidate(); link = nil; done() }
-        fade(card.layer!, card.layer!.presentation()?.opacity ?? 1, 0, 0.13)
-        shade.isHidden = true
-        fade(props.layer, 1, 0, 0.12)
-        for (l, _) in partLayers { l.removeAllAnimations() }
-        var t = 0.15
-        if calm { fade(actor, 1, 0, t) } else {
-            t = Motion.leave
-            let now = actor.presentation() ?? actor
-            let from = CGPoint(x: now.position.x - peak.x, y: now.position.y - peak.y)
-            let size = now.value(forKeyPath: "transform.scale") as? CGFloat ?? 1
-            for l in [actor, flex, body] as [CALayer] { l.removeAllAnimations() }
-            play(t, withCard: false, "out") { self.motion.exit($0, from: from, size: size) }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + t) { [self] in
-            layer.removeFromSuperlayer(); card.removeFromSuperview(); done()
-        }
+        self.done = done
+        if calm, mode == .full { for l in [canvas, card!.layer!] { fade(l, 1, 0, 0.15) }; DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { self.finish() } }
+        else if !live || now && mode == .nudge { finish() }
+        else { show.leave(); gone = 0; wake() }
+    }
+
+    func wake() { if idle { idle = false; link?.preferredFrameRateRange = .default } }
+
+    private func fade(_ l: CALayer, _ a: Float, _ b: Float, _ d: Double) {
+        let f = CABasicAnimation(keyPath: "opacity"); f.fromValue = a; f.toValue = b; f.duration = d; f.fillMode = .forwards; f.isRemovedOnCompletion = false; l.add(f, forKey: "fade")
+    }
+
+    private func finish() {
+        link?.invalidate(); link = nil
+        if let m = moves { NSEvent.removeMonitor(m); moves = nil }
+        canvas.removeFromSuperlayer(); plate?.removeFromSuperlayer(); card?.removeFromSuperview()
+        let d = done; done = nil; d?()
+    }
+
+    /// 画布挪动或变大之后要在同一次事务里重画，否则旧画面会被拉伸着闪一下
+    private func paint(_ dt: Double) {
+        let p = pointer()
+        painter.paint(show.step(dt, pointer: gone == nil ? CGPoint(x: p.x - origin.x, y: p.y - origin.y) : nil), on: canvas)
+    }
+
+    @objc private func tick(_ l: CADisplayLink) {
+        let dt = clock == 0 ? 1.0/60 : min(max(l.targetTimestamp - clock, 1.0/480), 1.0/30); clock = l.targetTimestamp; advance(dt)
+    }
+
+    func advance(_ dt: Double) {
+        let f = item.frame, dx = f.minX - spot.minX, dy = f.minY - spot.minY
+        if gone == nil, !f.holds(pointer()) { onLeave?() }
+        if idle { if f == spot { return }; wake() }
+        // Dock 滑动、放大或重排时图标会挪位置。图形还在图标里就先让开，露出真图标，慢下来再盖上；
+        // 图形在外面时一直盖着凹槽，否则会有两个
+        show.covers = known && (mode == .full || max(abs(dx), abs(dy), abs(f.width - spot.width), abs(f.height - spot.height)) < 1.5)
+        spot = f; show.icon = Act.iconRect(f.offsetBy(dx: dx * Act.lead - origin.x, dy: dy * Act.lead - origin.y))
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if mode == .nudge { cover(around: show.icon) }
+        paint(dt)
+        if show.phase == .stage { up = show.time }
+        gone = gone.map { $0 + dt }
+        card?.pose(up, gone: gone, press: CGFloat(show.pose.press))
+        CATransaction.commit()
+        if show.phase == .done { finish() }
+        else if show.resting { idle = true; link?.preferredFrameRateRange = CAFrameRateRange(minimum: 5, maximum: 15, preferred: 10) }     // 只留意 Dock 有没有挪
     }
 }
 
 final class Stage {
-    private let panel = StagePanel()
-    private var act: Act?
-    private var live = 0
-    /// 图形和底板颜色太接近、拆开会残缺的图标
-    static let keepWhole: Set<String> = ["Preview.app"]
-    var windowNumber: Int { panel.windowNumber }
-    private var cache: [String: Sculpture] = [:]
+    /// 指针离开了正在动的图标
+    var onLeave: (() -> Void)?
+    private let panel = StagePanel(), maker = DispatchQueue(label: "art", qos: .userInitiated)      // 图标一个一个拆
+    private var act: Act?, leaving: [Act] = [], arts: [(key: String, art: Art)] = []
 
     var current: DockItem? { act?.item }
-
-    func sculpture(for item: DockItem) -> Sculpture {
-        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let look = Look.source(item)
-        var key = (item.url?.path ?? item.title) + (dark ? "#d" : "#l")
-        if case .file(let u) = look { key += u.lastPathComponent }      // 应用换了图标就重新拆
-        if let s = cache[key] { return s }
-        let img = Look.image(item, look)
-        let s = Sculptor.sculpt(img, keepWhole: Stage.keepWhole.contains(item.url?.lastPathComponent ?? ""))
-        cache[key] = s
-        return s
-    }
-    func clearCache() { cache = [:] }
-
-    /// 说不准它现在长什么样时，原位盖上去会换脸，所以平时不动
-    func canNudge(_ item: DockItem) -> Bool { Look.source(item) != .unknown }
     var mode: Mode? { act?.mode }
+    /// 上一场还没收完
+    func leaving(_ item: DockItem) -> Bool { leaving.contains { $0.item == item } }
+    static var dark: Bool { NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
 
-    func show(_ item: DockItem, mode: Mode = .full, intro given: Intro? = nil, mood: Mood? = nil, from: CGPoint? = nil, pointer: @escaping () -> CGPoint = { NSEvent.mouseLocation }) {
-        if mode == .nudge, !canNudge(item) { hide(); return }
-        let art = sculpture(for: item), f = item.frame
-        guard let screen = NSScreen.screens.first(where: { $0.frame.insetBy(dx: -4, dy: -4).contains(CGPoint(x: f.midX, y: f.midY)) }) else { return }
-        hide(now: mode != .nudge || current.map { CFEqual($0.element, item.element) } == true)   // 同一个图标换档时不能叠着收
+    /// 指针刚落到图标上就先拆着，真停稳时已经备好
+    func warm(_ item: DockItem) {
+        let look = NSApp.effectiveAppearance, dark = Stage.dark
+        maker.async { [self] in look.performAsCurrentDrawingAppearance { _ = art(item, dark) } }
+    }
+
+    /// 在后台备好介绍和材料：拆图标要几十毫秒，不能卡住正在动的画面
+    func prepare(_ item: DockItem, mood: Mood? = nil, _ then: @escaping (Intro, Cast?) -> Void) {
+        let look = NSApp.effectiveAppearance, dark = Stage.dark
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            var art: Art?, intro: Intro!
+            DispatchQueue.concurrentPerform(iterations: 2) { i in
+                if i == 0 { intro = Intros.make(item) } else { maker.sync { look.performAsCurrentDrawingAppearance { art = self.art(item, dark) } } }
+            }
+            if let mood { intro.mood = mood }
+            let act = Intros.act(item), cast = art.map { Cast($0, kind: act.kind, props: act.props, asleep: intro.mood.asleep, dark: dark, Painter.shared!) }
+            DispatchQueue.main.async { then(intro, cast) }
+        }
+    }
+    private func art(_ item: DockItem, _ dark: Bool) -> Art? {
+        guard let p = Painter.shared else { return nil }
+        let look = Look.source(item), key = "\(item.url?.path ?? item.title) \(dark) \(look)"      // 换了样子就重新拆
+        let a = arts.first { $0.key == key }?.art ?? Art(Look.image(item, look), p)
+        arts.removeAll { $0.key == key }; arts.append((key, a)); if arts.count > 6 { arts.removeFirst() }       // 只留最近几个
+        return a
+    }
+
+    func show(_ item: DockItem, _ cast: Cast, _ intro: Intro, mode: Mode = .full, news: Int = 0, plate: CGImage? = nil, from: CGPoint? = nil, pointer: @escaping () -> CGPoint = { NSEvent.mouseLocation }) {
+        let f = item.frame
+        guard let painter = Painter.shared, let screen = NSScreen.screens.first(where: { $0.frame.insetBy(dx: -4, dy: -4).contains(CGPoint(x: f.midX, y: f.midY)) }) else { return }
+        hide()
         if panel.frame != screen.frame { panel.setFrame(screen.frame, display: true) }
         panel.orderFrontRegardless()
-        var intro = given ?? Intros.make(item)
-        if let mood { intro.mood = mood }
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        let a = Act(item: item, art: art, intro: intro, in: panel.contentView!, frame: screen.frame, scale: screen.backingScaleFactor, mode: mode, from: from, pointer: pointer)
-        a.enter()
-        CATransaction.commit()
-        act = a; live += 1
+        let a = Act(item, cast, intro, news: news, in: panel.contentView!, origin: screen.frame.origin, scale: screen.backingScaleFactor, dark: Stage.dark, painter: painter, plate: plate, from: from, pointer: pointer)
+        a.onLeave = { [weak self] in self?.onLeave?() }
+        act = a; a.enter(); if mode == .full { a.launch() }
     }
+    func brace(_ on: Bool) { act?.brace(on) }
+    func launch() { act?.launch() }
     func hide(now: Bool = false) {
         guard let a = act else { return }
-        act = nil
-        a.exit(now: now) { [self] in live -= 1; if live == 0 { panel.orderOut(nil) } }
+        act = nil; leaving.append(a)
+        a.exit(now: now) { [self] in leaving.removeAll { $0 === a }; if leaving.isEmpty, act == nil { panel.orderOut(nil) } }
     }
 }

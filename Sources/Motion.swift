@@ -1,17 +1,24 @@
-import AppKit
+import Foundation
+import simd
 
-/// 某一时刻的姿态。所有动作都写成「时间 → 姿态」的函数，再采样成关键帧。
+/// 站出来以后某一刻的姿态。所有动作都是「时间 → 姿态」的函数。
 struct Pose {
-    var x: CGFloat = 0, y: CGFloat = 0          // 相对站位
-    var size: CGFloat = 1                       // 整体大小
-    var sx: CGFloat = 1, sy: CGFloat = 1        // 压扁与拉长，以脚底为支点
-    var lean: CGFloat = 0                       // 身体倾斜
-    var turn: CGFloat = 0                       // 绕竖轴转身
-    var wheel: CGFloat = 0                      // 绕自身中心转（风车）
-    var card: CGFloat = 0                       // 卡片被踩时的位移
+    var at = SIMD2<Float>.zero                  // 相对站位，单位 pt
+    var size: Float = 1                         // 整体大小
+    var wide: Float = 1, tall: Float = 1        // 压扁与拉长，以脚底为支点
+    var lean: Float = 0                         // 身体倾斜
+    var turn: Float = 0                         // 绕竖轴转身
+    var back: Float = 0                         // 后仰
+    var wheel: Float = 0                        // 绕自身中心转（风车）
+    var press: Float = 0                        // 卡片被踩下去多少
 
     /// 压扁时变宽，体积不变
-    mutating func squash(_ k: CGFloat) { sy *= 1 - k; sx *= 1 / (1 - k).squareRoot() }
+    mutating func squash(_ k: Float) { tall *= 1 - k; wide *= 1 / (1 - k).squareRoot() }
+
+    /// foot 是脚底的高度，pivot 是图形中心
+    func matrix(foot: Float, pivot: SIMD2<Float>) -> float4x4 {
+        (float4x4.scale(wide, tall) * .turn(lean, 0, 0, 1)).about(SIMD2(0, foot)) * .turn(turn, 0, 1, 0) * (.turn(-back, 1, 0, 0) * float4x4.turn(wheel, 0, 0, 1)).about(pivot)
+    }
 }
 
 /// 每个图标的拿手戏
@@ -29,168 +36,135 @@ extension Instinct {
         case .burst: return .burst
         case .relay: return .steps
         case .spin, .roll: return .windmill
-        case .wag, .blink, .flap, .flutter, .bulge: return .plain
+        case .wag, .blink, .flap, .flutter, .tilt: return .plain
         }
     }
 }
 
-/// 零件相对原位的姿态
-struct PartPose { var x: CGFloat = 0, y: CGFloat = 0, z: CGFloat = 0, sx: CGFloat = 1, sy: CGFloat = 1, spin: CGFloat = 0 }
-
+/// 完整表演的编排。时间从起跳那一刻算起，单位秒。
 struct Motion {
-    let home: CGPoint      // Dock 图标相对站位的偏移
-    let homeSize: CGFloat
-    let kind: Kind
-    let mood: Mood
-    let side: CGFloat      // 先向哪边转，不同图标不同
+    let home: SIMD2<Float>      // Dock 图标相对站位的偏移
+    let homeSize: Float
+    let kind: Kind, mood: Mood
+    let side: Float             // 先向哪边转，不同图标不同
 
-    static let crouch = 0.13, flight = 0.56
-    static let land = crouch + flight
-    static let entry = 3.5, act = 0.84, fold = 2.85, loop = 6.4, leave = 0.4
+    static let crouch = 0.13, land = 0.54, act = 0.72, fold = 2.75, entry = 3.4, loop = 6.4, leave = 0.42
 
-    static func ease(_ t: Double, _ a: Double, _ b: Double) -> CGFloat { let u = min(max((t-a)/(b-a), 0), 1); return CGFloat(u*u*(3-2*u)) }
-    static func ring(_ t: Double, _ speed: Double, _ decay: Double) -> CGFloat { t < 0 ? 0 : CGFloat(exp(-decay*t) * sin(speed*t)) }
+    static func ease(_ t: Double, _ a: Double, _ b: Double) -> Float { let u = min(max((t-a)/(b-a), 0), 1); return Float(u*u*(3-2*u)) }
+    /// 从 0 弹出去再衰减：碰一下之后的余震
+    static func ring(_ t: Double, _ speed: Double, _ decay: Double) -> Float { t < 0 ? 0 : Float(exp(-decay*t) * sin(speed*t)) }
 
-    /// 出场：下蹲蓄力 → 按重力跃起 → 转身 → 落在卡片上 → 余震
+    /// 转身：空中没有外力，匀速转；落地时被脚下拉住，带过头一点再收回来
+    private static func spin(_ t: Double) -> Float {
+        let rest = 0.9, w = (2 * .pi - rest) / land
+        if t < land { return Float(w * t) }
+        let u = t - land, n = 9.0, z = 0.58, d = n * (1 - z*z).squareRoot()
+        return Float(2 * .pi + exp(-z*n*u) * (-rest * cos(d*u) + (w - z*n*rest) / d * sin(d*u)))
+    }
+
+    /// 出场：松开下蹲、按重力跃起、落在卡片上、余震
     func enter(_ t: Double) -> Pose {
-        var p = Pose()
-        let c = Motion.crouch, L = Motion.land
-        if t < c {
-            p.x = home.x; p.y = home.y; p.size = homeSize
-            p.squash(0.24 * Motion.ease(t, 0, c))
-            return p
-        }
+        var p = Pose(); let e = Motion.ease, L = Motion.land, u = Float(t / L)
+        let way = abs(home.x) < 12 ? side : home.x < 0 ? 1 : -1       // 斜着跳时，身子朝去的方向倾
         if t < L {
-            let u = t - c, apex: CGFloat = 40
-            let up = apex - home.y, r1 = (2*up).squareRoot(), r2 = (2*apex).squareRoot()
-            let g = pow((r1 + r2) / CGFloat(Motion.flight), 2), v = (2*g*up).squareRoot()
-            p.y = home.y + v*CGFloat(u) - g*CGFloat(u*u)/2
-            let k = CGFloat(u / Motion.flight)
-            p.x = home.x * (1 - k)
-            p.size = homeSize + (1 - homeSize) * Motion.ease(u, 0, Motion.flight * 0.62)
-            // 速度越快拉得越长，到顶点恢复原形
-            let speed = abs(v - g*CGFloat(u)) / v
-            p.squash(-0.2 * speed * min(1, k*8) - 0.24 * -(1 - min(1, k*8)))
-            p.lean = -side * 0.2 * sin(k * .pi)
+            let apex: Float = 34, up = apex - home.y, r1 = (2*up).squareRoot(), r2 = (2*apex).squareRoot()
+            let g = pow((r1 + r2) / Float(L), 2), v = (2*g*up).squareRoot()
+            p.at = SIMD2(home.x * (1 - u), home.y + v*Float(t) - g*Float(t*t)/2)
+            p.size = homeSize * 1.03 + (1 - homeSize * 1.03) * (1 - pow(1 - u, 2.3))
+            // 越快拉得越长，到顶点恢复原形
+            p.squash(Spirit.deep * (1 - e(t, 0, 0.055)) - 0.11 * abs(v - g*Float(t)) / v * e(t, 0.015, 0.08) * (1 - e(t, L - 0.05, L)))
+            p.lean = -way * 0.12 * sin(u * .pi)
         }
-        let after = t - L
-        // 转身跨过落地，惯性带过头再收回来
-        let spin = Motion.ease(t, c + 0.02, L + 0.05)
-        p.turn = side * (2 * .pi * spin + 0.4 * Motion.ring(t - L - 0.02, 8, 4.2))
+        p.turn = side * Motion.spin(t)
+        let after = t - L, A = Motion.act, F = Motion.fold
         if after >= 0 {
-            p.squash(0.36 * Motion.ring(after, 19, 7.5))
-            p.lean = side * 0.1 * Motion.ring(after, 11, 4.5)
-            p.card = -9 * Motion.ring(after, 21, 8)
-            p.y = p.card
+            p.squash(0.17 * Motion.ring(after, 17, 8.5))
+            p.lean = way * 0.05 * Motion.ring(after, 10, 5)
+            p.press = 7 * Motion.ring(after, 17, 9)
+            p.at.y = -p.press
         }
-        let e = Motion.ease, A = Motion.act, F = Motion.fold
         // 掏出道具时一顿一顿，收回时咽一下
-        if t > A { for k in 0..<3 { p.squash(0.07 * Motion.ring(t - A - 0.09*Double(k), 24, 12)) } }
-        if t > F + 0.2 { p.squash(-0.16 * Motion.ring(t - F - 0.2, 17, 8)) }
+        for k in 0..<3 { p.squash(0.05 * Motion.ring(t - A - 0.09*Double(k), 24, 12)) }
+        p.squash(-0.09 * Motion.ring(t - F - 0.2, 17, 9))
         switch kind {
         case .windmill:
-            let whirl = Double(3 + min(5, Int(mood.load * 4)))   // 越忙转得越快
-            p.wheel = -side * CGFloat(whirl * 2 * .pi * (1 - exp(-1.7 * max(0, t - c))) / (1 - exp(-1.7 * (Motion.entry - c))))
+            let whirl = Double(2 + min(5, Int(mood.load * 4)))   // 越忙转得越快
+            p.wheel = -side * Float(whirl * 2 * .pi * (1 - exp(-1.9 * t)) / (1 - exp(-1.9 * Motion.entry)))
         case .beat:
-            for k in 0..<3 {
-                let b = t - A - 0.1 - Double(k) * 0.62
-                p.size += 0.17 * max(0, Motion.ring(b, 22, 9)) + 0.11 * max(0, Motion.ring(b - 0.2, 22, 9))
-            }
+            for k in 0..<3 { let b = t - A - 0.1 - Double(k) * 0.62; p.size += 0.12 * max(0, Motion.ring(b, 20, 9)) + 0.08 * max(0, Motion.ring(b - 0.2, 20, 9)) }
         case .float:
-            let k = e(t, A, A + 0.7) * (1 - e(t, F, Motion.entry - 0.15))
-            p.y += 52 * k; p.lean += side * 2 * .pi * e(t, A + 0.1, F + 0.3); p.turn += 0.5 * k * CGFloat(sin((t - A) * 2.2))
+            let k = e(t, A, A + 0.8) * (1 - e(t, F, Motion.entry - 0.1))
+            p.at.y += 46 * k; p.wheel = side * 2 * .pi * e(t, A + 0.1, F + 0.3); p.turn += 0.5 * k * Float(sin((t - A) * 2.2))
         case .spout:
-            p.lean += side * 0.2 * (e(t, A, A + 0.25) - e(t, F - 0.3, F + 0.2)); p.squash(-0.1 * (e(t, A + 0.15, A + 0.3) - e(t, F - 0.3, F)))
+            p.lean += side * 0.14 * (e(t, A, A + 0.3) - e(t, F - 0.3, F + 0.2)); p.squash(-0.06 * (e(t, A + 0.15, A + 0.35) - e(t, F - 0.3, F)))
         case .swallow:
-            for k in 0..<3 { p.squash(0.2 * Motion.ring(t - A - 0.75 - 0.3*Double(k), 22, 10)) }
-        default: break
+            for k in 0..<3 { p.squash(0.13 * Motion.ring(t - A - 0.75 - 0.3*Double(k), 20, 10)) }
+        case .burst: let k = max(0, scatter(t)); p.at.y += 18 * k; p.back = 0.8 * k      // 抬起来往后仰，绕圈时不挡卡片上的字
+        case .plain, .grow, .steps, .clones: break
         }
         return p
     }
 
-    /// 零件的动作，i 从左到右
-    func part(_ i: Int, _ n: Int, at o: CGPoint, _ t: Double) -> PartPose {
-        var p = PartPose()
+    /// 零件散开多少，出去和回来都略微过头
+    private func scatter(_ t: Double) -> Float {
+        let A = Motion.act, F = Motion.fold
+        return 0.8 * Motion.ease(t, A, A + 0.3) * (1 - Motion.ease(t, F - 0.3, F + 0.1)) + 0.07 * Motion.ring(t - A - 0.25, 13, 6) - 0.08 * Motion.ring(t - F - 0.08, 16, 9)
+    }
+
+    /// 零件的动作，i 从左到右；o 是它相对中心的位置
+    func part(_ i: Int, _ o: SIMD2<Float>, _ t: Double) -> (move: SIMD3<Float>, spin: Float, grow: Float) {
         let e = Motion.ease, A = Motion.act, F = Motion.fold
         switch kind {
-        case .burst:        // 炸开成一圈，绕着跑一圈，再吸回来
-            let k = 0.95 * e(t, A, A + 0.22) * (1 - e(t, F - 0.25, F + 0.1)) - 0.12 * Motion.ring(t - F - 0.08, 18, 8) + 0.1 * Motion.ring(t - A - 0.2, 14, 5)
-            let a = side * 2 * .pi * e(t, A + 0.05, F + 0.05)
-            let r = CGPoint(x: o.x * (1 + k), y: o.y * (1 + k))
-            p.x = r.x * cos(a) - r.y * sin(a) - o.x; p.y = r.x * sin(a) + r.y * cos(a) - o.y
-            p.spin = a; p.z = 16 * k * CGFloat(sin(t * 7 + Double(i) * 1.7))
+        case .burst:        // 散开成一圈，绕着走一圈，再收回来
+            let k = scatter(t), a = side * 2 * .pi * e(t, A + 0.05, F + 0.05), r = o * (1 + k)
+            return (SIMD3(r.x * cos(a) - r.y * sin(a) - o.x, r.x * sin(a) + r.y * cos(a) - o.y, 0.12 * k * Float(sin(t * 5 + Double(i) * 1.7))), a, 0)
         case .grow:         // 先缩到底，再像行情一样逐根长高、起伏、归位
-            let d = Double(i) * 0.09, down = e(t, A - 0.1, A + 0.06) - e(t, A + 0.1 + d, A + 0.4 + d)
+            let d = Double(i) * 0.09, down = e(t, A - 0.1, A + 0.08) - e(t, A + 0.12 + d, A + 0.42 + d)
             let live = e(t, A + 0.5 + d, A + 0.8 + d) * (1 - e(t, F, F + 0.35))
-            p.sy = 1 - 0.88 * down + 0.22 * Motion.ring(t - A - 0.36 - d, 16, 7) + 0.3 * live * CGFloat(sin(t * 6.5 + Double(i) * 2.1))
+            return (.zero, 0, -0.85 * down + 0.16 * Motion.ring(t - A - 0.38 - d, 15, 7) + 0.26 * live * Float(sin(t * 5.5 + Double(i) * 2.1)))
         case .steps:        // 从左到右接力跳两轮
-            for round in 0..<2 {
-                let u = (t - A - Double(round) * 0.95 - Double(i) * 0.11) / 0.36
-                if u > 0, u < 1 { p.y += CGFloat(4*u*(1-u)) * 24; p.spin = 0 }
-                let q = 0.22 * Motion.ring((u - 1) * 0.36, 22, 10); p.sy *= 1 - q; p.sx *= 1 + q
-            }
-        default: break
+            var y: Float = 0
+            for round in 0..<2 { let u = Float((t - A - Double(round) * 0.95 - Double(i) * 0.11) / 0.38); if u > 0, u < 1 { y += 4*u*(1-u) * 0.17 } }
+            return (SIMD3(0, y, y * 0.3), 0, 0)
+        default: return (.zero, 0, 0)
         }
-        return p
     }
 
-    /// 站定后的循环。首尾姿态一致。
+    /// 完整表演里的劲头：扑腾着上来，站稳后亮一手，然后静下来
+    func vigor(_ t: Double) -> Float {
+        let e = Motion.ease, L = Motion.land, A = Motion.act
+        return max(e(t, 0, 0.06) * (1 - e(t, L - 0.08, L + 0.1)), 0.9 * e(t, A + 0.1, A + 0.3) * (1 - e(t, A + 1.1, A + 1.5)))
+    }
+
+    /// 站定后只有两种情况还动：有事找你，或者没运行在打盹。演一轮就停
     func idle(_ t: Double) -> Pose {
-        var p = Pose()
-        let P = Motion.loop, e = Motion.ease
-        if mood.alerts > 0 {        // 有事找你：每轮跳几下催你，跳的次数就是条数（最多 5）
-            let hops = min(mood.alerts, 5)
-            p.squash(0.02 * CGFloat(sin(2 * .pi * t / (P/3))))
-            for k in 0..<hops {
-                let u = (t - 0.5 - Double(k) * 0.42) / 0.3, a = t - 0.8 - Double(k) * 0.42
-                if u > 0, u < 1 { p.y += CGFloat(4*u*(1-u)) * 20; p.squash(-0.08) }
-                let fade = 1 - e(t, 5.6, P)
-                p.squash(0.18 * Motion.ring(a, 22, 10) * fade); p.card += -4 * Motion.ring(a, 24, 10) * fade
+        var p = Pose(); let P = Motion.loop, e = Motion.ease
+        if mood.alerts > 0 {        // 跳几下催你，跳的次数就是条数（最多 5）
+            for k in 0..<min(mood.alerts, 5) {
+                let s = 0.4 + Double(k) * 0.42, u = Float((t - s) / 0.3)
+                if u > 0, u < 1 { p.at.y += 4*u*(1-u) * 18; p.squash(-0.05 * abs(1 - 2*u)) }
+                p.squash(0.12 * Motion.ring(t - s - 0.3, 20, 10)); p.press += 3.5 * Motion.ring(t - s - 0.3, 20, 10)
             }
-            p.y += p.card
-            p.turn = side * 0.5 * (e(t, 3.4, 3.8) - e(t, 5.0, 5.4))
-            return p
-        }
-        if mood.asleep {            // 没运行：歪着打盹，头一点一点，中途惊醒一下
-            let nap = e(t, 0.1, 1.3) - e(t, 5.7, 5.85)
-            p.lean = side * (0.3 * nap + 0.05 * nap * CGFloat(sin(2 * .pi * t / 2.1)))
-            p.squash(0.11 * nap + 0.045 * nap * CGFloat(sin(2 * .pi * t / 2.1 + 1)))
+            p.at.y -= p.press
+        } else if mood.asleep {     // 歪着睡着，头一点一点
+            let nap = e(t, 0.1, 1.4), slow = nap * (1 - e(t, P - 1.5, P))
+            p.lean = side * (0.24 * nap + 0.04 * slow * Float(sin(2 * .pi * t / 2.1)))
+            p.squash(0.08 * nap + 0.03 * slow * Float(sin(2 * .pi * t / 2.1 + 1)))
             p.turn = -side * 0.35 * nap
-            p.squash(-0.1 * Motion.ring(t - 5.72, 16, 7) * (1 - e(t, 6.1, P)))
-            return p
-        }
-        p.squash(0.02 * CGFloat(sin(2 * .pi * t / (P/3))))
-        let look = 0.62 * (e(t, 0.5, 0.85) - e(t, 1.75, 2.0)) - 0.5 * (e(t, 2.1, 2.5) - e(t, 3.5, 3.9))
-        p.turn = side * look
-        p.lean = -side * look * 0.09
-        switch kind {
-        case .windmill:
-            p.wheel = -side * 2 * .pi * CGFloat(1 + min(6, Int(mood.load * 5))) * (mood.load > 0.2 ? CGFloat(t / P) : e(t, 4.0, 6.2))
-        case .spout, .float:
-            p.lean += 0.11 * CGFloat(sin(2 * .pi * t / (P/2)))
-            p.y = (kind == .float ? 9 : 4) * CGFloat(1 - cos(2 * .pi * t / (P/2)))
-        case .beat:
-            for k in 0..<5 { let b = t - 0.2 - Double(k) * 1.2; p.size += 0.09 * max(0, Motion.ring(b, 22, 9)) + 0.06 * max(0, Motion.ring(b - 0.2, 22, 9)) }
-        default:
-            p.squash(0.13 * (e(t, 4.5, 4.7) - e(t, 4.7, 4.78)))
-            let u = (t - 4.76) / 0.34
-            if u > 0, u < 1 { p.y = CGFloat(4*u*(1-u)) * 17; p.squash(-0.09 * CGFloat(abs(1 - 2*u))); p.lean += side * 0.13 * CGFloat(sin(u * .pi)) }
-            let a = t - 5.1
-            if a > 0 { let fade = 1 - e(t, 6.0, P); p.squash(0.2 * Motion.ring(a, 20, 8) * fade); p.card = -4 * Motion.ring(a, 21, 8) * fade; p.y = p.card }
         }
         return p
     }
 
-    /// 回家：微微上提，拉长身体扎进凹槽
-    func exit(_ t: Double, from s: CGPoint, size: CGFloat) -> Pose {
-        var p = Pose()
-        let u = CGFloat(t / Motion.leave), fall = max(0, (u - 0.28) / 0.72), k = fall * fall
-        let lift = 13 * sin(min(1, u / 0.56) * .pi)
-        p.x = s.x + (home.x - s.x) * k
-        p.y = s.y + (home.y - s.y) * k + lift * (1 - k)
-        p.size = size + (homeSize - size) * k
-        p.squash(u < 0.28 ? 0.1 * sin(u / 0.28 * .pi) : -0.2 * sin(fall * .pi))
-        p.turn = -side * 2 * .pi * Motion.ease(Double(u), 0.1, 1)
+    /// 回家：微微上提，转着身子扎进凹槽。from 是收场那一刻的姿态，home 是图标此刻的位置（Dock 可能在滑动）
+    func exit(_ t: Double, from s: Pose, home: SIMD2<Float>) -> Pose {
+        var p = s; let u = Float(min(t / Motion.leave, 1)), fall = max(0, (u - 0.24) / 0.76), k = fall * fall * (0.35 + 0.65 * fall)
+        p.at = s.at + (home - s.at) * k + SIMD2(0, 12 * sin(min(1, u / 0.6) * .pi) * (1 - k))
+        p.size = s.size + (homeSize * 1.04 - s.size) * k
+        p.wide = 1 + (s.wide - 1) * (1 - u); p.tall = 1 + (s.tall - 1) * (1 - u); p.lean = s.lean * (1 - u); p.back = s.back * (1 - u); p.press = s.press * (1 - u)
+        p.squash(0.05 * sin(min(u / 0.24, 1) * .pi) - 0.13 * sin(fall * .pi))
+        let whole: Float = s.turn * side > 0.5 ? 0 : -side * 2 * .pi         // 转一圈回去；半空里还没转完的，倒着转回来就行
+        p.turn = s.turn + (whole - s.turn) * Motion.ease(Double(u), 0.06, 0.97)
+        p.wheel = s.wheel * (1 - Motion.ease(Double(u), 0, 0.9))
         return p
     }
 }

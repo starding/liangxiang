@@ -14,7 +14,6 @@ struct Mood {
     var asleep = false      // 应用没有运行
     var dusty = false       // 两周以上没打开
     var alerts = 0          // 待处理条数
-    var days = 0            // 多少天没打开
     var load: Double = 0    // 占用的 CPU，1 = 一个核心跑满
 }
 
@@ -104,8 +103,7 @@ enum Intros {
         if let md = MDItemCreateWithURL(nil, url as CFURL), let d = MDItemCopyAttribute(md, kMDItemLastUsedDate) as? Date {
             let f = RelativeDateTimeFormatter(); f.locale = Locale(identifier: T("zh_CN", "en_US"))
             status = T("上次打开：", "Last opened ") + f.localizedString(for: d, relativeTo: Date())
-            mood.days = Int(-d.timeIntervalSinceNow / 86400)
-            mood.dusty = mood.days >= 14
+            mood.dusty = -d.timeIntervalSinceNow >= 14 * 86400
         }
         return Intro(name: item.title, line: line, status: status, tone: .idle, mood: mood)
     }
