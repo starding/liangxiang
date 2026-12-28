@@ -16,13 +16,15 @@ Bring your macOS Dock icons to life. They stir in place when you pause on them, 
 |---|---|
 | Passes over | Stays still |
 | Pauses | The glyph moves inside its icon, with no card |
-| Rests for 1 second | It jumps out, performs and introduces itself, at most once every 10 minutes per app |
+| Rests for 1 second | It crouches, jumps out, performs and introduces itself, at most once every 10 minutes per app |
 | Press ⌥ | The full show, any time |
-| Clicks or leaves | The show ends |
+| Clicks or leaves | It dives back into its icon |
 
 The everyday move comes from the icon's shape, with nothing to configure per app: paired dots blink, two-tone seams flap like wings, bars on a shared baseline grow, symmetric shapes turn, and lopsided ones wag their tails.
 
 The pointer drives it. The picture leans the way you came in, moves more the faster you go, and rests when you rest. Slide across an icon to flick a wheel, raise the bars under the pointer, or make a pair of eyes follow you.
+
+These small moves also show how the app is doing. One that is not running moves at half speed, one with high CPU use cannot hold still, and one with more items waiting than last time hops.
 
 Both times are adjustable, in seconds:
 
@@ -31,7 +33,9 @@ defaults write local.liangxiang dwell -float 1.5
 defaults write local.liangxiang rest -float 1800
 ```
 
-Apps with their own Dock tile plug-in can swap their icon. Liangxiang looks up the current one in the app's own settings, and performs only on ⌥ if it cannot tell.
+Apps with their own Dock tile plug-in can swap their icon. Liangxiang looks up the current one in the app's own settings, and performs only on ⌥ if it cannot tell. Stacks, Calendar and Clock also perform only on ⌥, because the Dock draws the files, the date or the time inside them.
+
+If Reduce Motion is on in System Settings, the icons stay still, and the full show simply fades in and out.
 
 ## What the full show means
 
@@ -92,11 +96,18 @@ Put these files in `~/Library/Application Support/Liangxiang/`. Changes apply on
 
 ## How it works
 
-- `Sculptor.swift` finds the background plate from the icon's edge inward, cuts out the glyph, fills in the plate, and splits the glyph into connected parts. Icons that cannot be separated come out whole.
-- `Instinct.swift` reads color regions, seams, symmetry and balance to pick the everyday move, and draws a frame for any pose.
+Everything on screen is computed fresh for each frame, so one move flows into the next without a cut.
+
+- `Sculptor.swift` finds the background plate from the icon's edge inward, cuts out the glyph and fills in the plate. Icons that cannot be separated cleanly come out whole.
+- `Relief.swift` turns the pieces into textures: their colors, and the distance from every pixel to the nearest outline.
+- `Instinct.swift` splits the glyph into connected parts, and reads color regions, seams, symmetry and balance to pick the everyday move.
 - `Spirit.swift` is the everyday physics: springs, friction and detents pushed by the pointer. It stops refreshing once everything is still.
-- `Motion.swift` defines the full show as a function from time to pose, with anticipation, gravity, squash and stretch, and landing aftershocks, sampled into Core Animation keyframes.
+- `Motion.swift` defines the full show as a function from time to pose, with gravity, squash and stretch, and landing aftershocks. `Props.swift` does the same for the beads, water, steam and props.
+- `Shader.swift` and `Painter.swift` draw it all in Metal. Inside its icon, the glyph is a thin tile lit from above. Outside, it is a solid with real thickness, ray marched from the distance textures, so it keeps its edges, highlights and shadows as it turns.
+- `Show.swift` runs one performance from start to finish. `Stage.swift` puts it on the icon and follows the Dock when it slides.
 - `Dock.swift` watches the Dock's selected item through the Accessibility API.
+
+To look at the drawing without hovering, run the app binary with `--help` for a list of commands that render moves to an image.
 
 ## License
 
