@@ -25,6 +25,7 @@ struct Home: View {
                 .padding(14)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.quaternary.opacity(0.5)))
                 HStack { Button(T("播放一次", "Play once"), action: s.play); Button(T("编辑介绍词…", "Edit lines…"), action: s.edit); Button(T("退出", "Quit"), action: s.quit) }
+                Text(T("关掉窗口后它仍在运行，再次打开「亮相」回到这里", "It keeps running after you close this window. Open Liangxiang again to return.")).font(.system(size: 11)).foregroundStyle(.secondary).multilineTextAlignment(.center)
             } else {
                 VStack(spacing: 6) {
                     Text(T("还需要辅助功能权限", "Accessibility access needed")).font(.system(size: 17, weight: .semibold))

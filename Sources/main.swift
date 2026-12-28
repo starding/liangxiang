@@ -2,9 +2,8 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 
-final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class Delegate: NSObject, NSApplicationDelegate {
     let dock = Dock(), stage = Stage()
-    var statusItem: NSStatusItem!
     var pending: DispatchWorkItem?
     var muted: CGPoint?   // 点击之后，指针离开该图标前不再出场
     var demoing = false
@@ -26,9 +25,6 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         Intros.ensureUserFile()
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "theatermask.and.paintbrush", accessibilityDescription: T("亮相", "Liangxiang"))
-        let m = NSMenu(); m.delegate = self; statusItem.menu = m
 
         home.enabled = enabled
         home.openAccess = { [unowned self] in openAccess() }
@@ -61,7 +57,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows: Bool) -> Bool { showHome(); return false }
 
-    @objc func showHome() {
+    func showHome() {
         home.trusted = AXIsProcessTrusted()
         home.login = SMAppService.mainApp.status == .enabled
         if window == nil {
@@ -177,34 +173,21 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hover(s)
     }
 
-    func menuNeedsUpdate(_ m: NSMenu) {
-        m.removeAllItems()
-        func add(_ t: String, _ s: Selector, on: Bool = false) {
-            let i = NSMenuItem(title: t, action: s, keyEquivalent: ""); i.target = self; i.state = on ? .on : .off; m.addItem(i)
-        }
-        add(T("打开亮相", "Open Liangxiang"), #selector(showHome))
-        if !AXIsProcessTrusted() { add(T("打开辅助功能权限…", "Grant Accessibility Access…"), #selector(openAccess)); m.addItem(.separator()) }
-        add(T("启用", "Enabled"), #selector(toggle), on: enabled)
-        add(T("登录时打开", "Open at Login"), #selector(login), on: SMAppService.mainApp.status == .enabled)
-        add(T("编辑介绍词…", "Edit Lines…"), #selector(edit))
-        m.addItem(.separator())
-        add(T("退出亮相", "Quit Liangxiang"), #selector(quit))
-    }
-    @objc func openAccess() {
+    func openAccess() {
         // 带提示的查询会把「亮相」登记进系统列表，否则列表里可能没有它
         AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!) }
-    @objc func toggle() { enabled.toggle(); home.enabled = enabled; if !enabled { stage.hide() } }
-    @objc func login() {
+    func toggle() { enabled.toggle(); home.enabled = enabled; if !enabled { stage.hide() } }
+    func login() {
         do { if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register() } }
         catch { NSAlert(error: error).runModal() }
         home.login = SMAppService.mainApp.status == .enabled
     }
-    @objc func edit() {
+    func edit() {
         Intros.ensureUserFile()
         NSWorkspace.shared.open([Intros.userFile], withApplicationAt: URL(fileURLWithPath: "/System/Applications/TextEdit.app"), configuration: NSWorkspace.OpenConfiguration())
     }
-    @objc func quit() { NSApp.terminate(nil) }
+    func quit() { NSApp.terminate(nil) }
 }
 
 func savePNG(_ image: CGImage, _ path: String) {

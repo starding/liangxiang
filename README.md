@@ -60,6 +60,8 @@ open ~/Applications/Liangxiang.app
 
 On first launch, follow the window to turn on Liangxiang under System Settings → Privacy & Security → Accessibility. The app uses this to tell which Dock icon you are hovering. It makes no network requests.
 
+It runs in the background with no Dock or menu bar icon. To pause or quit it, or to open it at login, open the app again.
+
 Builds are ad-hoc signed by default, so you need to grant access again after you rebuild and replace the app.
 
 The app is in Chinese on a Chinese system and in English everywhere else. To choose for this app only, go to System Settings → General → Language & Region → Applications.
