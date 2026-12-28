@@ -1,0 +1,51 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "extended-srgb:1.00000,0.72000,0.29000,1.00000",
+      "extended-srgb:0.96000,0.47000,0.20000,1.00000"
+    ]
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "piece.svg",
+          "name": "piece",
+          "glass": true
+        }
+      ],
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.6
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.75
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "slot.svg",
+          "name": "slot",
+          "glass": false
+        }
+      ],
+      "specular": false,
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

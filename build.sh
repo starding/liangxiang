@@ -6,7 +6,9 @@ A="build/Liangxiang.app/Contents"
 rm -rf build && mkdir -p "$A/MacOS" "$A/Resources"
 swiftc -O -wmo -swift-version 5 -target $(uname -m)-apple-macos14.0 Sources/*.swift -o "$A/MacOS/Liangxiang"
 cp intros.json intros.en.json acts.json "$A/Resources/"
-[ -f AppIcon.icns ] && cp AppIcon.icns "$A/Resources/"
+# 图标的源文件是 icon/AppIcon.icon，用 Icon Composer 改。改完要重新编译另外两个（需要完整的 Xcode 26 或更新）：
+#   xcrun actool icon/AppIcon.icon --compile icon --platform macosx --minimum-deployment-target 14.0 --app-icon AppIcon --standalone-icon-behavior all --output-partial-info-plist /dev/null
+cp icon/AppIcon.icns icon/Assets.car "$A/Resources/"
 cat > "$A/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -16,8 +18,9 @@ cat > "$A/Info.plist" <<P
 <key>CFBundleDisplayName</key><string>Liangxiang</string>
 <key>CFBundleExecutable</key><string>Liangxiang</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
+<key>CFBundleIconName</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.2</string>
+<key>CFBundleShortVersionString</key><string>1.3</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
