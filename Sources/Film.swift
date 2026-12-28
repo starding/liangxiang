@@ -150,7 +150,7 @@ final class Film {
         let id = url(n).flatMap { Bundle(url: $0)?.bundleIdentifier } ?? "trash", o = CGPoint(x: win.frame.minX, y: win.frame.minY + Film.strip)
         let item = DockItem(element: AXUIElementCreateSystemWide(), title: n, subrole: n == "Trash" ? "AXTrashDockItem" : "", url: url(n), badge: nil, fixedFrame: frame(n).offsetBy(dx: o.x, dy: o.y))
         let how = (Intros.load(Bundle.main.url(forResource: "acts", withExtension: "json"))[id] ?? "").split(separator: " ").map(String.init)
-        let cast = Cast(art, kind: how.first.flatMap(Kind.init), props: Array(how.dropFirst()), asleep: mood.asleep, dark: false, Painter.shared!)
+        let cast = Cast(art, kind: how.first.flatMap(Kind.init), props: Array(how.dropFirst()), asleep: mood.asleep, dark: false, glass: Glass.on, Painter.shared!)
         let a = Act(item, cast, Intro(name: n, line: Intros.load(Intros.builtin)[id] ?? "", status: status, tone: tone, mood: mood), in: set, origin: o, scale: 2 * zoom, dark: false, painter: Painter.shared!,
                     from: from.map { CGPoint(x: o.x + $0.x, y: o.y + $0.y) }, pointer: { [self] in CGPoint(x: o.x + pointer.position.x, y: o.y + pointer.position.y) })
         a.enter(byHand: true); acts.append(a); return a

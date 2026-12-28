@@ -22,8 +22,9 @@ struct Scene {
     var light = SIMD4<Float>(-0.38, 0.78, 0.9, 1)       // 光从哪来；最后一位是光影多少
     var badge = SIMD4<Float>.zero                       // 角标：中心 xy、半宽、圆角
     var eye: Float = 4.5, alpha: Float = 1, shadow: Float = 1
-    var rim: Float = 0, thick: Float = 0.046, round: Float = 0.05, boss: Float = 0.012
+    var rim: Float = 0, thick: Float = 0.018, round: Float = 0.010, boss: Float = 0.006
     var pit: Float = 0, tile: Float = 0
+    var body: Float = 1         // 玻璃有多浓，1 是不透
     var count: Int32 = 0, whole: Int32 = 0
 }
 
@@ -64,8 +65,10 @@ final class Painter {
         guard let q = d.makeCommandQueue(), let lib = try? d.makeLibrary(source: shader, options: nil) else { return nil }
         func pipe(_ v: String, _ f: String) -> MTLRenderPipelineState? {
             let p = MTLRenderPipelineDescriptor(); p.vertexFunction = lib.makeFunction(name: v); p.fragmentFunction = lib.makeFunction(name: f)
-            let c = p.colorAttachments[0]!; c.pixelFormat = .bgra8Unorm; c.isBlendingEnabled = true
-            c.sourceRGBBlendFactor = .one; c.sourceAlphaBlendFactor = .one; c.destinationRGBBlendFactor = .oneMinusSourceAlpha; c.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+            for i in 0...1 {        // 第二张是图形的轮廓，只有站出来的图形往上画
+                let c = p.colorAttachments[i]!; c.pixelFormat = .bgra8Unorm; c.isBlendingEnabled = true; c.writeMask = i == 0 || f == "statue" ? .all : []
+                c.sourceRGBBlendFactor = .one; c.sourceAlphaBlendFactor = .one; c.destinationRGBBlendFactor = .oneMinusSourceAlpha; c.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+            }
             return try? d.makeRenderPipelineState(descriptor: p)
         }
         guard let a = pipe("cover", "inlay"), let b = pipe("cover", "statue"), let c = pipe("scatter", "speck") else { return nil }
@@ -78,15 +81,22 @@ final class Painter {
         return l
     }
 
-    /// 和同一次事务里的图层变化一起上屏
-    func paint(_ s: [Stroke], on l: CAMetalLayer) {
+    /// 和同一次事务里的图层变化一起上屏。mask 是图形的轮廓
+    func paint(_ s: [Stroke], on l: CAMetalLayer, mask m: CAMetalLayer? = nil) {
         guard let d = l.nextDrawable(), let cb = queue.makeCommandBuffer() else { return }
-        draw(s, on: d.texture, cb); cb.commit(); cb.waitUntilScheduled(); d.present()
+        let e = m?.nextDrawable()
+        draw(s, on: d.texture, mask: e?.texture, cb); cb.commit(); cb.waitUntilScheduled(); d.present(); e?.present()
     }
 
-    private func draw(_ strokes: [Stroke], on t: MTLTexture, _ cb: MTLCommandBuffer) {
+    private var spare: MTLTexture?      // 不要轮廓时画到这里，不存下来
+    private func draw(_ strokes: [Stroke], on t: MTLTexture, mask m: MTLTexture?, _ cb: MTLCommandBuffer) {
+        if m == nil, spare?.width != t.width || spare?.height != t.height {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: t.width, height: t.height, mipmapped: false); d.usage = .renderTarget; d.storageMode = device.supportsFamily(.apple7) ? .memoryless : .private
+            spare = device.makeTexture(descriptor: d)
+        }
         let p = MTLRenderPassDescriptor(), c = p.colorAttachments[0]!
         c.texture = t; c.loadAction = .clear; c.storeAction = .store; c.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        let k = p.colorAttachments[1]!; k.texture = m ?? spare; k.loadAction = .clear; k.storeAction = m == nil ? .dontCare : .store; k.clearColor = c.clearColor
         guard let e = cb.makeRenderCommandEncoder(descriptor: p) else { return }
         var view = SIMD2(Float(t.width), Float(t.height)); e.setVertexBytes(&view, length: MemoryLayout.size(ofValue: view), index: 2)
         func quad(_ given: Scene, _ limbs: [Limb], _ r: Relief) {
@@ -121,7 +131,7 @@ final class Painter {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false); d.usage = .renderTarget
         d.storageMode = device.supportsFamily(.apple7) ? .shared : .managed
         let t = device.makeTexture(descriptor: d)!, cb = queue.makeCommandBuffer()!
-        draw(s, on: t, cb)
+        draw(s, on: t, mask: nil, cb)
         if d.storageMode == .managed { let b = cb.makeBlitCommandEncoder()!; b.synchronize(resource: t); b.endEncoding() }
         cb.commit(); cb.waitUntilCompleted(); slowest = max(slowest, cb.gpuEndTime - cb.gpuStartTime)
         var px = [UInt8](repeating: 0, count: w*h*4); t.getBytes(&px, bytesPerRow: w*4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)

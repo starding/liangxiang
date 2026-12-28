@@ -1,11 +1,23 @@
 import AppKit
 
-/// 介绍卡片：一块实心的小台子，图形站在上面。每一刻的样子都由 pose 算，和图形同一个时钟
-final class Card: NSView {
-    private let plate = CAGradientLayer(), haze = CALayer(), lines: [NSView]
-    var pivot = CGPoint.zero        // 从这一点长出来
+/// 介绍卡片：图形站在上面的小台子。每一刻的样子都由 pose 算，和图形同一个时钟
+protocol Stand: NSView {
+    /// 铺开后多大
+    var size: CGSize { get }
+    /// rest：铺开后的位置；icon：从哪个图标长出来；side：Dock 在哪边，左 0 下 0.5 右 1；area：这一场用到的范围
+    func place(_ rest: CGRect, by icon: CGRect, side: CGFloat, in area: CGRect)
+    /// t：起跳后多久；gone：收场多久了；icon：图标此刻在哪；press：被图形踩下去多少
+    func pose(_ t: Double, gone: Double?, by icon: CGRect, press: CGFloat, drops: [Drop])
+}
 
-    init(_ intro: Intro, dark: Bool) {
+/// 实心的卡片，系统没有液态玻璃时用
+final class Card: NSView, Stand {
+    let size: CGSize
+    private let plate = CAGradientLayer(), haze = CALayer(), lines: [NSView]
+    private var pivot = CGPoint.zero        // 从这一点长出来
+
+    /// 几行文字，以及排好后要多大
+    static func rows(_ intro: Intro, dark: Bool) -> ([NSView], CGSize) {
         let wide: CGFloat = 230
         func label(_ s: String, _ size: CGFloat, _ w: NSFont.Weight, _ c: NSColor) -> NSTextField {
             let l = NSTextField(wrappingLabelWithString: s); l.isSelectable = false; l.textColor = c
@@ -15,7 +27,7 @@ final class Card: NSView {
         var rows: [NSView] = [label(intro.name, 15, .semibold, .labelColor)]
         if !intro.line.isEmpty { rows.append(label(intro.line, 13, .regular, .labelColor)) }
         if let s = intro.status {
-            let t = label(s, 11, .regular, .secondaryLabelColor), row = NSView(frame: NSRect(x: 0, y: 0, width: t.frame.width + 11, height: t.frame.height)), dot = CALayer()
+            let t = label(s, 11, .regular, NSColor(white: dark ? 1 : 0, alpha: 0.62)), row = NSView(frame: NSRect(x: 0, y: 0, width: t.frame.width + 11, height: t.frame.height)), dot = CALayer()
             t.setFrameOrigin(NSPoint(x: 11, y: 0)); row.addSubview(t); row.wantsLayer = true
             dot.frame = CGRect(x: 2, y: t.frame.midY - 3, width: 6, height: 6); dot.cornerRadius = 3
             let c: NSColor = switch intro.tone { case .running: .systemGreen; case .alert: .systemOrange; case .idle: .systemGray }
@@ -23,8 +35,14 @@ final class Card: NSView {
             rows.append(row)
         }
         let gap: CGFloat = 5, w = max(150, (rows.map { $0.frame.width }.max()! + 28).rounded(.up)), h = (rows.reduce(0) { $0 + $1.frame.height } + gap * CGFloat(rows.count - 1) + 26).rounded(.up)
-        lines = rows
-        super.init(frame: NSRect(x: 0, y: 0, width: w, height: h))
+        var y = h - 13
+        for r in rows { y -= r.frame.height; r.setFrameOrigin(NSPoint(x: 14, y: y.rounded())); y -= gap; r.wantsLayer = true }
+        return (rows, CGSize(width: w, height: h))
+    }
+
+    init(_ intro: Intro, dark: Bool) {
+        (lines, size) = Card.rows(intro, dark: dark)
+        super.init(frame: NSRect(origin: .zero, size: size))
         wantsLayer = true; layer!.masksToBounds = false
         // 两层影子：远的一层虚，贴着的一层实
         for (l, blur, drop, a) in [(haze, 22.0, -9.0, 0.24), (plate, 2.5, -1.0, 0.14)] {
@@ -36,8 +54,7 @@ final class Card: NSView {
         // 光从上面来
         plate.colors = (dark ? [0.205, 0.165] : [1, 0.965]).map { CGColor(gray: $0, alpha: 1) }
         plate.startPoint = CGPoint(x: 0.5, y: 1); plate.endPoint = CGPoint(x: 0.5, y: 0)
-        var y = h - 13
-        for r in rows { y -= r.frame.height; r.setFrameOrigin(NSPoint(x: 14, y: y.rounded())); y -= gap; r.wantsLayer = true; addSubview(r) }
+        for l in lines { addSubview(l) }
         alphaValue = 0
     }
     required init?(coder: NSCoder) { nil }
@@ -52,8 +69,11 @@ final class Card: NSView {
         return s[..<b.at].trimmingCharacters(in: .whitespaces) + "\n" + s[b.at...].trimmingCharacters(in: .whitespaces)
     }
 
-    /// t：起跳后多久；gone：收场多久了；press：被图形踩下去多少
-    func pose(_ t: Double, gone: Double? = nil, press: CGFloat = 0) {
+    func place(_ rest: CGRect, by icon: CGRect, side: CGFloat, in area: CGRect) {
+        setFrameOrigin(rest.origin); pivot = CGPoint(x: min(max(icon.midX - rest.minX, 0), rest.width), y: min(max(icon.midY - rest.minY, 0), rest.height))
+    }
+
+    func pose(_ t: Double, gone: Double?, by icon: CGRect, press: CGFloat, drops: [Drop]) {
         let u = max(0, t - 0.05), e = Motion.ease, off = gone.map { CGFloat(e($0, 0, 0.16)) } ?? 0
         let k = 1 - 0.12 * CGFloat(exp(-13*u) * (cos(15*u) + 13/15 * sin(15*u))) - 0.05 * off      // 冒出来，略微过头再收住
         alphaValue = CGFloat(e(t, 0.05, 0.17)) * (1 - off)

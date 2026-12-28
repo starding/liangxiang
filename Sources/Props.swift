@@ -3,17 +3,22 @@ import simd
 
 /// 一次演出用到的全部材料，可以在后台准备
 struct Cast {
-    let art: Art, kind: Kind, tokens: [Relief], snore: Relief?
+    let art: Art, kind: Kind, names: [String], tokens: [Relief], snore: Relief?
+    /// 画成玻璃的。道具由系统画成水滴，不用备方砖
+    let glass: Bool
 
-    init(_ art: Art, kind: Kind?, props: [String], asleep: Bool, dark: Bool, _ p: Painter) {
-        self.art = art
+    init(_ art: Art, kind: Kind?, props: [String], asleep: Bool, dark: Bool, glass: Bool, _ p: Painter) {
+        self.art = art; self.glass = glass
         var k = kind ?? art.puppet.move.kind
         if art.puppet.comps.count < 2, [.burst, .grow, .steps].contains(k) { k = .plain }      // 拆不开就蹦跳
         self.kind = k
-        tokens = props.map { Props.token($0, art.accent, dark: dark, p) }
+        names = props; tokens = glass ? [] : props.map { Props.token($0, art.accent, dark: dark, p) }
         snore = asleep ? Props.letter("Z", p) : nil
     }
 }
+
+/// 一颗水滴此刻在哪、多大、里面的符号显出来多少。单位 pt
+struct Drop { var at: SIMD2<Float>, size: Float, seen: Float }
 
 /// 出场图形身边的小东西：道具、红珠子、水花、热气、灰尘、呼噜、分身。
 /// 都是「时间 → 这一刻画什么」，时间从起跳算起。
@@ -66,7 +71,7 @@ struct Props {
     // MARK: 演
 
     private func statue(_ r: Relief, at p: SIMD2<Float>, size: Float, _ m: float4x4, thick: Float, round: Float, alpha: Float = 1) -> Stroke {
-        var s = Scene(); let c = px(p); s.place = SIMD4(c.x, c.y, size * scale, 0.72); s.thick = thick; s.round = round; s.rim = r.rim; s.alpha = alpha
+        var s = Scene(); let c = px(p); s.place = SIMD4(c.x, c.y, size * scale, 0.72); s.thick = thick; s.round = round; s.rim = r.rim; s.alpha = alpha; s.body = Show.body(cast, 1)
         var l = Limb(); l.inv = m.inverse; return .statue(s, [l], r)
     }
     private func dot(_ k: Speck.Kind, _ p: SIMD2<Float>, _ r: Float, long: Float = 1, _ c: SIMD3<Float>, alpha: Float, turn: Float = 0) -> Speck {
@@ -76,14 +81,22 @@ struct Props {
     /// 画在图形后面的
     func behind(_ t: Double) -> [Stroke] { clones(t) + chips(t) + [.specks(beads(t) + water(t) + dust(t) + steam(t))] + sleep(t) }
 
-    /// 从身体里抛出来排在头顶，再收回去；吞的时候一件件掉进去
+    /// 头顶那一圈，第 i 件排在哪
+    private func spot(_ i: Int) -> SIMD2<Float> {
+        let n = cast.names.count, a = n == 1 ? Float.pi/2 : Float.pi * (0.84 - 0.68 * Float(i) / Float(n - 1)); return SIMD2(88 * cos(a), 12 + 72 * sin(a))
+    }
+    /// 抛出来：冲过头一点再收住
+    private func toss(_ s: Double) -> Float { Float(1 - exp(-7.5*s) * (cos(9.5*s) + 0.4 * sin(9.5*s))) }
+    /// 被吞下去多少，1 是已经不见了
+    private func gulp(_ i: Int, _ s: Double) -> Float { Float(min(1, max(0, (s - 0.77 - Double(i) * 0.21) / 0.38))) }
+
+    /// 方砖从身体里抛出来排在头顶，再收回去；吞的时候一件件掉进去
     private func chips(_ t: Double) -> [Stroke] {
         cast.tokens.enumerated().compactMap { i, r in
-            let n = cast.tokens.count, s = t - Motion.act - Double(i) * 0.09; guard s > 0 else { return nil }
-            let ang = n == 1 ? Float.pi/2 : Float.pi * (0.84 - 0.68 * Float(i) / Float(n - 1)), spot = SIMD2(88 * cos(ang), 12 + 72 * sin(ang))
-            let out = Float(1 - exp(-7.5*s) * (cos(9.5*s) + 0.4 * sin(9.5*s))), e = Motion.ease
+            let s = t - Motion.act - Double(i) * 0.09, e = Motion.ease; guard s > 0 else { return nil }
+            let spot = spot(i), out = toss(s)
             if motion.kind == .swallow {
-                let end = 1.15 + Double(i) * 0.21, k = Float(max(0, (s - end + 0.38) / 0.38)); if k >= 1 { return nil }
+                let k = gulp(i, s); if k >= 1 { return nil }
                 let p = spot * (1 - k*k) * out + SIMD2(0, 24 * sin(k * .pi))
                 return statue(r, at: peak + p, size: 40 * min(1, out) * (1 - 0.65*k*k), .turn(2.4 * k, 0, 0, 1) * .turn(-2.4 * (1 - out), 0, 1, 0), thick: 0.075, round: 0.05)
             }
@@ -92,6 +105,22 @@ struct Props {
             let back = b <= 0 ? 0 : b * b * (2.4 * b - 1.4), p = spot * out * (1 - back)
             let sway = 0.16 * Float(sin(s * 2.4 + Double(i) * 2)) * e(s, 0.3, 0.7)
             return statue(r, at: peak + p, size: 40 * min(1.06, out) * (1 - 0.8 * max(0, back)), .turn(sway * 0.4, 0, 0, 1) * .turn(sway - 2.6 * (1 - out) + 2.2 * max(0, back), 0, 1, 0), thick: 0.075, round: 0.05)
+        }
+    }
+
+    /// 水滴从卡片里分出来，升到头顶，再沉回去；吞的时候一颗颗掉进去
+    func drops(_ t: Double) -> [Drop] {
+        let e = Motion.ease, none = Drop(at: .zero, size: 0, seen: 0)
+        return cast.names.indices.map { i in
+            let s = t - Motion.act + 0.06 - Double(i) * 0.09; guard s > 0 else { return none }
+            let spot = spot(i), from = SIMD2(spot.x * 0.62, floor - 20 - peak.y), out = toss(s), swell = 38 * min(1.05, 0.6 + 0.4 * out), seen = e(s, 0.08, 0.24)
+            if motion.kind == .swallow {
+                let k = gulp(i, s); if k >= 1 { return none }
+                return Drop(at: peak + (from + (spot - from) * out) * (1 - k*k) + SIMD2(0, 24 * sin(k * .pi)), size: swell * (1 - 0.65*k*k), seen: seen)
+            }
+            let stay = Motion.fold - Motion.act - 0.03 * Double(i), b = Float((s - stay) / 0.34); if b >= 1 { return none }
+            let back = b <= 0 ? 0 : b * b * (2.2 * b - 1.2), sway = SIMD2(Float(sin(s * 2.1 + Double(i) * 2)) * 2, Float(sin(s * 2.7 + Double(i))) * 2.5) * e(s, 0.3, 0.8)
+            return Drop(at: peak + from + (spot + sway - from) * out * (1 - back), size: swell * (1 - 0.4 * max(0, back)), seen: seen * (1 - e(s - stay, 0.1, 0.24)))
         }
     }
 
@@ -159,7 +188,7 @@ struct Props {
             let s = t - Motion.act - Double(i) * 0.08, k = Motion.ease(s, 0, 0.36) - Motion.ease(s, d - 0.35, d); guard s > 0, k > 0.01 else { return nil }
             let dir: Float = i % 2 == 0 ? 1 : -1, far = Float(i / 2), w = size * (1 - k * (0.44 + 0.14 * far)), hop = abs(Float(sin(s * 5.5 + Double(i) * 0.9))) * 13 * k
             var sc = Scene(); let c = px(peak + SIMD2(dir * (62 + 38 * far) * k, (size - w) * foot + hop))
-            sc.place = SIMD4(c.x, c.y, w * scale, 0.7); sc.rim = art.relief.rim
+            sc.place = SIMD4(c.x, c.y, w * scale, 0.7); sc.rim = art.relief.rim; sc.body = Show.body(cast, 1)
             return .statue(sc, art.puppet.limbs(calm, in: .turn(dir * 0.35 * k * Float(sin(s * 5.5 + Double(i))), 0, 1, 0) * .move(-art.relief.mid, 0)), art.relief)
         }
     }

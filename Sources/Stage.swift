@@ -22,6 +22,13 @@ enum Mode { case nudge, full }
 final class Act: NSObject {
     /// Dock 滑动时读到的图标位置比屏幕上晚一点，按速度往前补这么多帧
     private static let lead = 0.5
+    /// Dock 的名字气泡离图标多远、多大（从真实 Dock 的录像里量得）。卡片正好盖住它，看上去是它长大的
+    static let gap: CGFloat = 16
+    static func label(_ name: String) -> CGSize { CGSize(width: (name as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 15)]).width.rounded(.up) + 24, height: 26) }
+    /// 多大的一块挨着图标放，左下角该在哪。side 是 Dock 在哪边，左 0 下 0.5 右 1
+    static func beside(_ i: CGRect, _ s: CGSize, _ side: CGFloat) -> CGPoint {
+        CGPoint(x: side == 0 ? i.maxX + gap : side == 1 ? i.minX - gap - s.width : i.midX - s.width/2, y: side == 0.5 ? i.maxY + gap : i.midY - s.height/2)
+    }
     let item: DockItem, intro: Intro
     /// 指针离开了图标
     var onLeave: (() -> Void)?
@@ -29,7 +36,8 @@ final class Act: NSObject {
     private let show: Show, painter: Painter, canvas: CAMetalLayer, view: NSView, scale: CGFloat, dark: Bool
     private let origin: CGPoint, pointer: () -> CGPoint
     private let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    private var card: Card?, plate: CALayer?, link: CADisplayLink?, moves: Any?, done: (() -> Void)?
+    private var pane: NSView?, mold: CAMetalLayer?       // 图形背后的那块玻璃，按图形的轮廓裁
+    private var card: Stand?, plate: CALayer?, link: CADisplayLink?, moves: Any?, done: (() -> Void)?
     private var clock = 0.0, up = 0.0, gone: Double?, spot: CGRect, idle = false, live = false
     private let known: Bool
 
@@ -61,22 +69,21 @@ final class Act: NSObject {
     private func cover(_ r: CGRect) {
         let r = r.integral; guard r != canvas.frame else { return }
         canvas.frame = r; canvas.drawableSize = CGSize(width: r.width * scale, height: r.height * scale); show.origin = r.origin
+        pane?.frame = r; mold?.frame = CGRect(origin: .zero, size: r.size); mold?.drawableSize = canvas.drawableSize
     }
     private func cover(around icon: CGRect) { cover(icon.insetBy(dx: -icon.width * 0.36, dy: -icon.width * 0.36)) }
 
-    /// 卡片贴着图标，图形站在卡片上。返回场地和要用到的范围
-    private func stand(_ card: Card, _ f: CGRect, toward side: CGPoint) -> (Ground, CGRect) {
-        let b = view.bounds, s = card.frame.size, relief = show.cast.art.relief, icon = show.icon
-        var c = side.x == 0 ? CGPoint(x: f.maxX + 8, y: f.midY - s.height/2) : side.x == 1 ? CGPoint(x: f.minX - 8 - s.width, y: f.midY - s.height/2) : CGPoint(x: f.midX - s.width/2, y: f.maxY + 4)
+    /// 卡片挨着图标，图形站在卡片上。返回场地、要用到的范围、卡片的位置
+    private func stand(_ s: CGSize, _ icon: CGRect, _ side: CGFloat) -> (Ground, CGRect, CGRect) {
+        let b = view.bounds, relief = show.cast.art.relief; var c = Act.beside(icon, s, side)
         c.x = min(max(c.x, 10), b.width - s.width - 10).rounded(); c.y = min(max(c.y, 10), b.height - s.height - 200).rounded()
-        card.setFrameOrigin(c); card.pivot = CGPoint(x: min(max(icon.midX - c.x, 0), s.width), y: min(max(icon.midY - c.y, 0), s.height))      // 从图标那边长出来
         // 站在卡片正中。图标挨着屏幕边时，往里让一点，两边的道具和分身才不会被切掉
-        let floor = c.y + s.height, reach: CGFloat = show.cast.kind == .clones ? 124 : show.cast.tokens.isEmpty ? 0 : 104
+        let floor = c.y + s.height, reach: CGFloat = show.cast.kind == .clones ? 124 : show.cast.names.isEmpty ? 0 : 104
         let peak = CGPoint(x: min(max(c.x + s.width/2, reach), b.width - reach), y: floor + CGFloat(Show.size * (relief.rim - relief.foot)) - 1)
         // 头顶的道具、两边的分身、抖落的灰、落在卡片上的珠子，直到屏幕边缘（Dock 滑走时图形会追过去）
         let all = [CGRect(x: peak.x - 128, y: floor - 24, width: 256, height: peak.y - floor + 160), CGRect(x: icon.midX - 92, y: icon.minY - 14, width: 184, height: 110),
-                   CGRect(x: c.x, y: floor - 10, width: s.width, height: 60), CGRect(x: side.x == 0 ? 0 : side.x == 1 ? b.width - 1 : icon.midX, y: side.y == 0 ? 0 : icon.midY, width: 1, height: 1)]
-        return (Ground(peak: peak, floor: floor, span: c.x...(c.x + s.width)), all.dropFirst().reduce(all[0]) { $0.union($1) }.intersection(b))
+                   CGRect(x: c.x, y: floor - 10, width: s.width, height: 60), CGRect(x: side == 0 ? 0 : side == 1 ? b.width - 1 : icon.midX, y: side == 0.5 ? 0 : icon.midY, width: 1, height: 1)]
+        return (Ground(peak: peak, floor: floor, span: c.x...(c.x + s.width)), all.dropFirst().reduce(all[0]) { $0.union($1) }.intersection(b), CGRect(origin: c, size: s))
     }
 
     // MARK: 演
@@ -96,21 +103,25 @@ final class Act: NSObject {
     func launch() {
         guard mode == .nudge else { return }
         mode = .full
-        let f = spot.offsetBy(dx: -origin.x, dy: -origin.y), side = f.midY <= 90 ? CGPoint(x: 0.5, y: 0) : CGPoint(x: f.midX < view.bounds.width / 2 ? 0 : 1, y: 0.5)
-        let c = Card(intro, dark: dark), (ground, area) = stand(c, f, toward: side)
+        let icon = Act.iconRect(spot.offsetBy(dx: -origin.x, dy: -origin.y)), side: CGFloat = icon.midY <= 90 ? 0.5 : icon.midX < view.bounds.width / 2 ? 0 : 1
+        let c = Glass.card(intro, show.cast, dark: dark), (ground, area, rest) = stand(c.size, icon, side)
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        view.addSubview(c); card = c; cover(area)
+        c.place(rest, by: icon, side: side, in: area); view.addSubview(c); card = c
+        if show.cast.glass { let m = painter.layer(scale: scale); mold = m; pane = Glass.pane(m, dark: dark); if let p = pane { view.addSubview(p) } }
+        cover(area)
         if calm {       // 不要动效：站在那里淡入
-            show.covers = false; show.appear(on: ground); paint(0); c.pose(9)
-            for l in [canvas, c.layer!] { fade(l, 0, 1, 0.2) }
-        } else { show.launch(on: ground); paint(0); wake() }
+            show.covers = false; show.appear(on: ground); paint(0); c.pose(9, gone: nil, by: icon, press: 0, drops: [])
+            for l in solid { fade(l, 0, 1, 0.2) }
+        } else { show.launch(on: ground); paint(0); c.pose(0, gone: nil, by: icon, press: 0, drops: []); wake() }
         CATransaction.commit()
     }
+    /// 不要动效时，一起淡入淡出的几层
+    private var solid: [CALayer] { [canvas, card?.layer, pane?.layer].compactMap { $0 } }
 
     /// now：点击时立刻让开；平时鼠标离开后把动作收完
     func exit(now: Bool = false, done: @escaping () -> Void) {
         self.done = done
-        if calm, mode == .full { for l in [canvas, card!.layer!] { fade(l, 1, 0, 0.15) }; DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { self.finish() } }
+        if calm, mode == .full { for l in solid { fade(l, 1, 0, 0.15) }; DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { self.finish() } }
         else if !live || now && mode == .nudge { finish() }
         else { show.leave(); gone = 0; wake() }
     }
@@ -124,14 +135,14 @@ final class Act: NSObject {
     private func finish() {
         link?.invalidate(); link = nil
         if let m = moves { NSEvent.removeMonitor(m); moves = nil }
-        canvas.removeFromSuperlayer(); plate?.removeFromSuperlayer(); card?.removeFromSuperview()
+        canvas.removeFromSuperlayer(); plate?.removeFromSuperlayer(); card?.removeFromSuperview(); pane?.removeFromSuperview()
         let d = done; done = nil; d?()
     }
 
     /// 画布挪动或变大之后要在同一次事务里重画，否则旧画面会被拉伸着闪一下
     private func paint(_ dt: Double) {
         let p = pointer()
-        painter.paint(show.step(dt, pointer: gone == nil ? CGPoint(x: p.x - origin.x, y: p.y - origin.y) : nil), on: canvas)
+        painter.paint(show.step(dt, pointer: gone == nil ? CGPoint(x: p.x - origin.x, y: p.y - origin.y) : nil), on: canvas, mask: mold)
     }
 
     @objc private func tick(_ l: CADisplayLink) {
@@ -151,7 +162,7 @@ final class Act: NSObject {
         paint(dt)
         if show.phase == .stage { up = show.time }
         gone = gone.map { $0 + dt }
-        card?.pose(up, gone: gone, press: CGFloat(show.pose.press))
+        card?.pose(up, gone: gone, by: show.icon, press: CGFloat(show.pose.press), drops: show.drops)
         CATransaction.commit()
         if show.phase == .done { finish() }
         else if show.resting { idle = true; link?.preferredFrameRateRange = CAFrameRateRange(minimum: 5, maximum: 15, preferred: 10) }     // 只留意 Dock 有没有挪
@@ -185,7 +196,7 @@ final class Stage {
                 if i == 0 { intro = Intros.make(item) } else { maker.sync { look.performAsCurrentDrawingAppearance { art = self.art(item, dark) } } }
             }
             if let mood { intro.mood = mood }
-            let act = Intros.act(item), cast = art.map { Cast($0, kind: act.kind, props: act.props, asleep: intro.mood.asleep, dark: dark, Painter.shared!) }
+            let act = Intros.act(item), cast = art.map { Cast($0, kind: act.kind, props: act.props, asleep: intro.mood.asleep, dark: dark, glass: Glass.on, Painter.shared!) }
             DispatchQueue.main.async { then(intro, cast) }
         }
     }

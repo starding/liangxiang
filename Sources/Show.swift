@@ -12,6 +12,8 @@ struct Ground {
 final class Show {
     enum Phase { case perch, brace, stage, leave, settle, done }
     static let size: Float = 116
+    /// 玻璃有多浓。刚离开图标时不透，长大了才透；整块的图标是一幅画，透多了看不清
+    static func body(_ c: Cast, _ grown: Float) -> Float { c.glass ? 1 - 0.14 * (c.art.puppet.whole ? 0.3 : 1) * grown : 1 }
     let cast: Cast, spirit: Spirit
     /// 图标此刻的位置；画布左下角的位置。Dock 滑动时由外面更新
     var icon: CGRect, origin = CGPoint.zero
@@ -129,7 +131,7 @@ final class Show {
         var s = Scene(); let grown = min(1, max(0, (pose.size - m.homeSize) / (0.8 - m.homeSize)))
         s.place = place(SIMD2(Float(g.peak.x), Float(g.peak.y)) + pose.at, Show.size * pose.size, art.puppet.splits ? 1.05 : 0.95)       // 侧过来时影子拖得长，会散开的还要多留点地方
         // 刚离开图标时又薄又平，和图标里的样子接得上，长大了才显出厚度和光
-        s.rim = art.relief.rim * grown; s.thick = 0.02 + 0.026 * grown; s.boss = 0.012 * grown; s.round = min(0.05, (s.thick + s.boss) * 0.96); s.shadow = grown; s.light.w = 0.33 + 0.67 * grown
+        s.rim = art.relief.rim * grown; s.thick = 0.012 + 0.006 * grown; s.boss = 0.006 * grown; s.round = 0.008 + 0.002 * grown; s.body = Show.body(cast, grown); s.shadow = grown
         if !covers { s.alpha = phase == .leave ? 1 - Motion.ease(time, Motion.leave - 0.14, Motion.leave) : Motion.ease(time, 0, 0.1) }
         // 有的图形在图标里偏在一边，站出来以它自己为中心
         let aside = SIMD2(art.relief.mid * grown, 0), pivot = art.puppet.pivot
@@ -147,10 +149,12 @@ final class Show {
         return .statue(s, limbs, art.relief)
     }
     private func around(_ t: Double) -> [Stroke] { (props?.behind(t) ?? []) + (ground.map { [.specks([contact($0, t)])] } ?? []) }
+    /// 水滴此刻在哪，由卡片摆放。收场时停在离开那一刻，卡片会把它们收回去
+    var drops: [Drop] { cast.glass && out ? props?.drops(phase == .stage ? time : left) ?? [] : [] }
     /// 脚下贴着卡片的影子，离得越近越实
     private func contact(_ g: Ground, _ t: Double) -> Speck {
         let up = max(0, pose.at.y + pose.press), k = max(0, 1 - up / 46) * min(1, max(0, Float(t) * 4 - 0.6))
         let p = SIMD2(Float(g.peak.x) + pose.at.x, Float(g.floor) - pose.press - 1), w = 30 + 12 * (1 - k)
-        return Speck(.shade, SIMD2((p.x - Float(origin.x)) * scale, (p.y - Float(origin.y)) * scale), SIMD2(w, 5 + 3 * (1 - k)) * scale, alpha: 0.46 * k)
+        return Speck(.shade, SIMD2((p.x - Float(origin.x)) * scale, (p.y - Float(origin.y)) * scale), SIMD2(w, 4 + 3 * (1 - k)) * scale, (art.tone - art.tone.min()) * 0.4, alpha: 0.30 * k)
     }
 }

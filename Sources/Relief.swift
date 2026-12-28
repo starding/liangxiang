@@ -6,6 +6,8 @@ import simd
 /// 一个图标准备好之后的全部：怎么动、拿什么画
 struct Art {
     let puppet: Puppet, relief: Relief, accent: NSColor
+    /// 主色的数值
+    var tone: SIMD3<Float> { let c = accent.usingColorSpace(.sRGB) ?? .gray; return SIMD3(Float(c.redComponent), Float(c.greenComponent), Float(c.blueComponent)) }
 }
 
 /// 交给显卡画的材料：空底板，以及每个零件的颜色和到轮廓的距离

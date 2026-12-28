@@ -43,7 +43,7 @@ enum Check {
             small.clear(CGRect(x: 0, y: 0, width: px, height: px)); small.interpolationQuality = .high
             small.draw(Sculptor.cgImage(Sculptor.bitmap(img)), in: CGRect(x: 0, y: 0, width: px, height: px)); let icon = small.makeImage()!
             ctx.interpolationQuality = zoom > 1 ? .none : .high
-            let show = Show(Cast(r, kind: nil, props: [], asleep: false, dark: false, Painter.shared!), mood: mood, news: min(mood.alerts, 2), side: 1, icon: CGRect(x: 5, y: 5, width: 36, height: 36), scale: 2, from: SIMD2(-0.45, 0.1))
+            let show = Show(Cast(r, kind: nil, props: [], asleep: false, dark: false, glass: false, Painter.shared!), mood: mood, news: min(mood.alerts, 2), side: 1, icon: CGRect(x: 5, y: 5, width: 36, height: 36), scale: 2, from: SIMD2(-0.45, 0.1))
             var still = 0
             func cell(_ k: Int, _ over: CGImage?) {
                 let x = (i % cols) * w + k * s, y = (rows - 1 - i / cols) * s, d = (m - px) / 2 * zoom
@@ -66,7 +66,7 @@ enum Check {
         ctx.scaleBy(x: z, y: z)
         for (r, a) in list.enumerated() {
             let f = a.split(separator: ":", omittingEmptySubsequences: false).map(String.init), (img, art) = art(f[0]), mood = mood(f.count > 3 ? f[3] : ""), icon = CGRect(x: 107, y: 12, width: 36, height: 36)
-            let cast = Cast(art, kind: f.count > 1 ? Kind(rawValue: f[1]) : nil, props: f.count > 2 ? f[2].split(separator: ",").map(String.init) : [], asleep: mood.asleep, dark: false, Painter.shared!)
+            let cast = Cast(art, kind: f.count > 1 ? Kind(rawValue: f[1]) : nil, props: f.count > 2 ? f[2].split(separator: ",").map(String.init) : [], asleep: mood.asleep, dark: false, glass: false, Painter.shared!)
             let show = Show(cast, mood: mood, side: 1, icon: icon, scale: 2, from: SIMD2(-0.4, 0.1)), ground = Ground(peak: CGPoint(x: 125, y: floor + CGFloat(Show.size * (art.relief.rim - art.relief.foot)) - 1), floor: floor, span: 10...240)
             let still = Sculptor.cgImage(Sculptor.bitmap(img)); var frame = 0, n = 0, slow = 0.0
             while n < shots.count {
